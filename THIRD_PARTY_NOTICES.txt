@@ -105,7 +105,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-github.com/dlclark/regexp2/v2 v2.13.2
+github.com/dlclark/regexp2/v2 v2.13.3
 ==============================================================================
 
 
@@ -134,7 +134,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-github.com/dop251/goja v0.0.0-20261121162556-79d6ad37b976
+github.com/dop251/goja v0.0.0-20261127213540-516d13cfa287
 ==============================================================================
 
 
@@ -159,7 +159,7 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 
 --- NOTICE.txt ---
 
-Goja, github.com/dop251/goja, version v0.0.0-20261121162556-79d6ad37b976.
+Goja, github.com/dop251/goja, version v0.0.0-20261127213540-516d13cfa287.
 Copyright and MIT terms are retained verbatim in LICENSE.
 
 This source replacement retains 81 upstream production/module/license files
@@ -232,7 +232,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-github.com/go-sql-driver/mysql v1.10.2
+github.com/go-sql-driver/mysql v1.11.0
 ==============================================================================
 
 
@@ -256,6 +256,7 @@ Achille Roussel <achille.roussel at gmail.com>
 Aidan <aidan.liu at pingcap.com>
 Alex Snast <alexsn at fb.com>
 Alexey Palazhchenko <alexey.palazhchenko at gmail.com>
+Andrei Beshkov <andrey.beshkov at gmail.com>
 Andrew Reid <andrew.reid at tixtrack.com>
 Animesh Ray <mail.rayanimesh at gmail.com>
 Ariel Mashraki <ariel at mashraki.co.il>
@@ -288,6 +289,7 @@ Erwan Martin <hello at erwan.io>
 Evan Elias <evan at skeema.net>
 Evan Shaw <evan at vendhq.com>
 Frederick Mayle <frederickmayle at gmail.com>
+g4lb <galevgi at gmail.com>
 Gustavo Kristic <gkristic at gmail.com>
 Gusted <postmaster at gusted.xyz>
 Hajime Nakagami <nakagami at gmail.com>
@@ -340,6 +342,7 @@ Nao Yokotsuka <yokotukanao at gmail.com>
 Nathanial Murphy <nathanial.murphy at gmail.com>
 Ngo Quoc Viet <ngoquocviet2001 at gmail.com>
 Nicola Peduzzi <thenikso at gmail.com>
+Nikita Massalitin <17572243+lohmag at users.noreply.github.com>
 Oliver Bone <owbone at github.com>
 Olivier Mengué <dolmen at cpan.org>
 oscarzhao <oscarzhaosl at gmail.com>
@@ -1995,7 +1998,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-github.com/pkg/sftp v1.13.12
+github.com/pkg/sftp v1.13.13
 ==============================================================================
 
 
@@ -2161,7 +2164,7 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-github.com/twmb/franz-go/pkg/kmsg v1.15.1
+github.com/twmb/franz-go/pkg/kmsg v1.15.2
 ==============================================================================
 
 
@@ -2972,7 +2975,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-google.golang.org/genproto/googleapis/rpc v0.0.0-20261118221215-c8830f628b3f
+google.golang.org/genproto/googleapis/rpc v0.0.0-20261123191846-1e707ab9fbc2
 ==============================================================================
 
 
@@ -3449,7 +3452,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-modernc.org/libc v1.82.9
+modernc.org/libc v1.82.14
 ==============================================================================
 
 
@@ -3874,7 +3877,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-modernc.org/memory v1.13.0
+modernc.org/memory v1.13.1
 ==============================================================================
 
 
@@ -3992,7 +3995,7 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-modernc.org/sqlite v1.62.0
+modernc.org/sqlite v1.63.0
 ==============================================================================
 
 
@@ -4023,6 +4026,7 @@ Jan Mercl <0xjnml@gmail.com>
 Josh Bleecher Snyder <josharian@gmail.com>
 Josh Klein <josh.klein@outlook.com>
 Logan Snow <logansnow@protonmail.com>
+Michael Haddon <michael@politepixels.io>
 Michael Hoffmann <mhoffm@posteo.de>
 Michael Rykov <mrykov@gmail.com>
 Morgan Bazalgette <morgan@howl.moe>
@@ -5822,7 +5826,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-vendored:npm:jsonata 2.2.2 (6c7e95fdbf4405a1e741852a7cd8cd985b4305bb) + Canary finite-profile patch
+vendored:npm:jsonata 2.3.0 (d19d8d7cb1a63d33a4a2b06abd20f42c0693f764) + Canary finite-profile patch
 ==============================================================================
 
 
@@ -5851,7 +5855,7 @@ THE SOFTWARE.
 
 --- NOTICE.txt ---
 
-JSONata 2.2.2, upstream commit 6c7e95fdbf4405a1e741852a7cd8cd985b4305bb.
+JSONata 2.3.0, upstream commit d19d8d7cb1a63d33a4a2b06abd20f42c0693f764.
 Copyright IBM Corp. 2015-2025 and other contributors. MIT terms: LICENSE.
 
 Canary changes add finite-intermediate and container depth/visit checks,

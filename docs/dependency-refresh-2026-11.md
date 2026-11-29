@@ -65,3 +65,47 @@ Sources: [Node release](https://nodejs.org/en/blog/release/v26.13.1/),
 [Alpine releases](https://www.alpinelinux.org/releases/),
 [TypeScript compatibility guidance](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/),
 [Node cluster source](https://github.com/nodejs/node/blob/v26.13.1/lib/internal/cluster/primary.js).
+
+## November 29 follow-up
+
+The stable-release inventory was checked again against the npm registry, Go
+module proxy, upstream release feeds and Docker registry. This follow-up updates:
+
+- Vite **8.4.0**, Node declarations **26.6.11**, React declarations **19.3.3**,
+  Rolldown **1.3.4**, PostCSS **8.5.34** and compatible workspace transitive
+  resolutions. The optional query service resolves `xml-naming` **0.3.1**.
+- SQLite **1.63.0**, MySQL **1.11.0**, SFTP **1.13.13**, Kafka message types
+  **1.15.2**, regexp2 **2.13.3**, libc **1.82.14**, memory **1.13.1** and the
+  November 23 Google RPC definitions.
+- Goja upstream commit `516d13cfa287`, retaining all 81 upstream source files
+  and the byte-identical Canary own-data helper with refreshed provenance.
+- Embedded JSONata **2.3.0**, upstream commit
+  `d19d8d7cb1a63d33a4a2b06abd20f42c0693f764`. Its
+  [release notes](https://github.com/jsonata-js/jsonata/releases/tag/v2.3.0)
+  include transform-operator security fixes, linear-time date picture parsing,
+  own-property iteration and a padding allocation cap. Canary's finite-value,
+  traversal, private procedure identity, numeric conversion and range guards
+  are retained. The one guard-port conflict combines the upstream padding cap
+  with Canary's primitive-string padding path, so the cap runs first.
+
+The padding parity test keeps every original input and compares with the
+unmodified 2.3.0 oracle. This explicitly adopts upstream error **D2016** for
+excessive padding instead of attempting an invalid array allocation. Historical
+2.2.2 reference fixtures and recorded regressions remain unchanged. JSONata's
+new syntax and upstream bug fixes can change expression results; nodes sharing
+monitoring configurations should use the same dependency revision.
+
+Go **1.27.4**, Node **26.13.1 LTS**, Alpine **3.24.4**, React **19.3.1**,
+TypeScript **7.0.2**, GameDig **5.3.3**, PM2 **7.1.2**, the XML parser override,
+CI action commits, Trivy and govulncheck were already current. Docker base
+manifest digests were rechecked and remain unchanged. The PM2 lockfile has no
+new compatible resolutions. The former Go JSONata evaluator remains historical
+regression source, rather than an active runtime dependency to replace.
+
+The workstation uses Node **24.22.1**, below the repository's declared Node 26
+engine requirement. Locked workspace installation succeeds there, but Linux
+validation uses the pinned Node 26 and Go toolchains. Go downloads and runtime
+tests use a disposable hosted runner because the workstation's shared module
+cache is near its growth allowance. No native Windows application or Go test
+executable is launched, and no application database or notification destination
+is used.

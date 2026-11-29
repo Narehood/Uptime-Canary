@@ -27,7 +27,7 @@
     },
     {
       "name": "github.com/dlclark/regexp2/v2",
-      "version": "v2.13.2",
+      "version": "v2.13.3",
       "notices": [
         {
           "file": "LICENSE",
@@ -37,7 +37,7 @@
     },
     {
       "name": "github.com/dop251/goja",
-      "version": "v0.0.0-20261121162556-79d6ad37b976",
+      "version": "v0.0.0-20261127213540-516d13cfa287",
       "notices": [
         {
           "file": "LICENSE",
@@ -45,7 +45,7 @@
         },
         {
           "file": "NOTICE.txt",
-          "sha256": "2e61cb26a4ed8d54b11bcae4dacdb2fea0504c80c213e9ac40f64bf65ff3b594"
+          "sha256": "47b13c6a2029d2f9523c9a4b23eb4d5db4ff92e9ef6ed2b665d7fe1f65182303"
         }
       ]
     },
@@ -71,11 +71,11 @@
     },
     {
       "name": "github.com/go-sql-driver/mysql",
-      "version": "v1.10.2",
+      "version": "v1.11.0",
       "notices": [
         {
           "file": "AUTHORS",
-          "sha256": "66e309c7bdcfe49c840a9343863e248f8b6b5868e768e7405889941d3fd5a848"
+          "sha256": "9fc8f9634270b094369410272904c06c8b18a711f50e3cd0fd7eacde1c45293a"
         },
         {
           "file": "LICENSE",
@@ -233,7 +233,7 @@
     },
     {
       "name": "github.com/pkg/sftp",
-      "version": "v1.13.12",
+      "version": "v1.13.13",
       "notices": [
         {
           "file": "LICENSE",
@@ -283,7 +283,7 @@
     },
     {
       "name": "github.com/twmb/franz-go/pkg/kmsg",
-      "version": "v1.15.1",
+      "version": "v1.15.2",
       "notices": [
         {
           "file": "LICENSE",
@@ -383,7 +383,7 @@
     },
     {
       "name": "google.golang.org/genproto/googleapis/rpc",
-      "version": "v0.0.0-20261118221215-c8830f628b3f",
+      "version": "v0.0.0-20261123191846-1e707ab9fbc2",
       "notices": [
         {
           "file": "LICENSE",
@@ -421,7 +421,7 @@
     },
     {
       "name": "modernc.org/libc",
-      "version": "v1.82.9",
+      "version": "v1.82.14",
       "notices": [
         {
           "file": "AUTHORS",
@@ -453,7 +453,7 @@
     },
     {
       "name": "modernc.org/memory",
-      "version": "v1.13.0",
+      "version": "v1.13.1",
       "notices": [
         {
           "file": "AUTHORS",
@@ -479,11 +479,11 @@
     },
     {
       "name": "modernc.org/sqlite",
-      "version": "v1.62.0",
+      "version": "v1.63.0",
       "notices": [
         {
           "file": "AUTHORS",
-          "sha256": "86555660d038cc73180fbc221e83ce43ac6624c5b4ce629172e0011df06b321d"
+          "sha256": "3fe10713adcef8bd15c499764823f3cda06552f4f3d8d5ada080af9fbdd1601f"
         },
         {
           "file": "LICENSE",
@@ -519,7 +519,7 @@
     },
     {
       "name": "vendored:npm:jsonata",
-      "version": "2.2.2 (6c7e95fdbf4405a1e741852a7cd8cd985b4305bb) + Canary finite-profile patch",
+      "version": "2.3.0 (d19d8d7cb1a63d33a4a2b06abd20f42c0693f764) + Canary finite-profile patch",
       "notices": [
         {
           "file": "LICENSE",
@@ -527,13 +527,13 @@
         },
         {
           "file": "NOTICE.txt",
-          "sha256": "00239901af41573484aa9fabe8c47ddc78df4271a69be000294fdb6d9fca9fbd"
+          "sha256": "98cf89b158eada69e2141bea0990ddfce8cd32618dd4409ce050448bf0fbd948"
         }
       ],
       "embeddedSource": {
         "file": "apps/node-go/internal/jsonquery/jsvm/jsonata.js",
-        "sha256": "1f97b738169d032298b0f7c5218e495987536f26d95cbd2ee32637542c0bba31",
-        "upstreamCommit": "6c7e95fdbf4405a1e741852a7cd8cd985b4305bb"
+        "sha256": "878bd21d370965c0c6c56e6ad8f1f2934335ea473798609c176b91047d732949",
+        "upstreamCommit": "d19d8d7cb1a63d33a4a2b06abd20f42c0693f764"
       }
     },
     {

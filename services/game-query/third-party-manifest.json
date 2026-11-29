@@ -1,5 +1,5 @@
 {
-  "lockSha256": "a4db1a660483e40e050771ed52c58580a608c6d97cdb4454d726442ac398b6a4",
+  "lockSha256": "837094806b06653b53bfffe5127206b2beeb08e377471d85763c2cfa7ad24293",
   "packages": [
     {
       "name": "@nodable/entities",
@@ -693,8 +693,8 @@
     },
     {
       "name": "xml-naming",
-      "version": "0.3.0",
-      "integrity": "sha512-ghig2TBE/H11aOVgmahA3MhimvkBr6JIYknH/Dhdk10nXwdbIqBJsbfMxpvFPG8bAw77gN29aQWvKpmVoPlvPQ==",
+      "version": "0.3.1",
+      "integrity": "sha512-EJ9yNAfjrIz2z7chbVlj4CD3HkPxXNPD6U6LzhKEfIFlRmEHtl7CN6C0qdPGL4hplTuj2wePPgIZN8aklE/2Og==",
       "notices": [
         {
           "file": "LICENSE",
