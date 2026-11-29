@@ -123,3 +123,39 @@ tests use a disposable hosted runner because the workstation's shared module
 cache is near its growth allowance. No native Windows application or Go test
 executable is launched, and no application database or notification destination
 is used.
+
+### Follow-up proof and review
+
+On Linux amd64, [run 46265382938](https://github.com/Narehood/Uptime-Canary/actions/runs/46265382938)
+at `09f4c21` passed the first ten test-bearing packages, including core `canary`,
+before exposing the two upstream reference changes described above.
+[Run 46266251403](https://github.com/Narehood/Uptime-Canary/actions/runs/46266251403)
+at `08624f7` passed JSONata and all eighteen remaining test-bearing packages,
+vet, all workspace typechecks, the Vite build, query-service/compiler-API checks,
+runtime provenance and both notice inventories. Together these cover all 28
+test-bearing Go packages plus compilation of `cmd/canary`. All three npm audits
+reported zero findings; govulncheck reported none, and OSV reported no active
+matches for the recorded embedded/runtime/historical-module identities.
+
+The initial single-command Go suite exceeded 512 MiB of scratch and was stopped
+and cleaned by the unchanged guard. The successful package commands ran
+sequentially with the single owned cache; storage limits were not raised.
+
+[Run 46267470972](https://github.com/Narehood/Uptime-Canary/actions/runs/46267470972)
+at `497914a` passed the complete process and JSONata packages after the memory
+coverage correction. Its declared Linux build-overlay negative control disables
+child limits without changing production source: the fixed 160 MiB child then
+returns UP and the unchanged containment assertion fails, as required. Normal
+production limits terminate the child and permit the recovery control. Overlay
+source, binaries and scratch are removed by the guard.
+
+Sol source review approved after three rounds with GPT-6.2-Sol on xhigh. It
+identified the padding-cap coverage gap, the need for an independent fixed
+fixture ceiling, and the stale public runtime description; all were fixed.
+Review usage was not exposed. The net diff grew from 34 files, 2,858 insertions
+and 919 deletions to 36 files, 2,917 insertions and 930 deletions before this
+documentation-only result record, primarily for the focused containment test.
+The preparation workflow is removed from the final change. These are exact
+Linux source/component checks; container, race, architecture and full release
+gates remain required and this is not a complete monitoring-system release
+validation.
