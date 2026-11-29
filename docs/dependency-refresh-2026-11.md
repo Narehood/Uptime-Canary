@@ -91,9 +91,16 @@ module proxy, upstream release feeds and Docker registry. This follow-up updates
 The padding parity test keeps every original input and compares with the
 unmodified 2.3.0 oracle. This explicitly adopts upstream error **D2016** for
 excessive padding instead of attempting an invalid array allocation. Historical
-2.2.2 reference fixtures and recorded regressions remain unchanged. JSONata's
-new syntax and upstream bug fixes can change expression results; nodes sharing
-monitoring configurations should use the same dependency revision.
+2.2.2 reference fixtures and recorded observations remain unchanged. Two active
+regression assertions explicitly adopt independently reproduced 2.3.0 changes:
+grouping now returns **12** instead of error **T0412** (upstream PR #838), and
+`$replace('aba',/a/,function($m){$exists($m.next())?'more':'last'})` returns
+**moreblast** instead of **moreba** after the regex iterator isolation fix
+(PR #845). Tests still exercise the old replacement monitor expectation as
+DOWN, then check the new exact expected string as UP. Separate assertions
+compare both patched assets against unmodified 2.3.0, including its padding cap.
+JSONata's new syntax and upstream fixes can change expression results; nodes
+sharing monitoring configurations should use the same dependency revision.
 
 Go **1.27.4**, Node **26.13.1 LTS**, Alpine **3.24.4**, React **19.3.1**,
 TypeScript **7.0.2**, GameDig **5.3.3**, PM2 **7.1.2**, the XML parser override,

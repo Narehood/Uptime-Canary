@@ -26,6 +26,18 @@ func TestRound6RepairReference(t *testing.T) {
 			r := request(f.Expression, string(f.Expected))
 			r.Document, r.Query.Operator = f.Document, f.Operator
 			got := Check(context.Background(), r)
+			if f.Name == "replacement callable next" {
+				// Adopt JSONata 2.3.0's isolated regex iteration (upstream PR #845).
+				// Keep and exercise the old monitor expectation before checking the
+				// new exact result. The historical 2.2.2 fixture remains unchanged.
+				if string(f.Expected) != `"moreba"` || f.Reference.State != "up" || f.Mode != "up" ||
+					f.Expression != "$replace('aba',/a/,function($m){$exists($m.next())?'more':'last'})" ||
+					got.State != "down" || got.LatencyMs <= 0 {
+					t.Fatalf("historical regex expectation changed: %+v", got)
+				}
+				r.Query.Expected = json.RawMessage(`"moreblast"`)
+				got = Check(context.Background(), r)
+			}
 			want := f.Reference.State
 			if f.Mode == "safe-profile" {
 				if want != "up" {

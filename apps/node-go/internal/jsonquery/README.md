@@ -68,10 +68,14 @@ in a deployed headless node.
 
 ## Validation and upgrade
 
-All 19 Windows native node packages pass, including the unchanged 130-case
-matcher/projection review. Vet, module/notice/provenance verification and static
-Linux amd64/arm64 builds pass. Linux race/container execution and the full
-workflow remain separate gates; these results do not establish a release.
+The original protocol-14 validation passed all 19 Windows native node packages,
+including the unchanged 130-case matcher/projection review, plus vet,
+module/notice/provenance verification and static Linux amd64/arm64 builds.
+Those results predate the JSONata 2.3.0 dependency refresh; its source and
+platform-specific evidence is recorded in the
+[November dependency notes](../../../../docs/dependency-refresh-2026-11.md#november-29-follow-up).
+Linux race/container execution and the full release workflow remain separate
+gates; component checks do not establish a release.
 
 Upgrade all cluster nodes together: protocol 14 peers reject older protocols.
 Keep normal data/identity retention and backup rules. This upgrade changes no

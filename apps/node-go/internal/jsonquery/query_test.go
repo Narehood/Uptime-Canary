@@ -98,6 +98,14 @@ func runReferenceFixtures(t *testing.T, path string, minimum int) {
 				want = f.GoState
 				t.Logf("documented reference difference: %s", f.Gap)
 			}
+			if path == "testdata/fixtures.json" && f.Name == "group and aggregate" {
+				// Adopt JSONata 2.3.0's grouping fix (upstream PR #838).
+				// Preserve the original 2.2.2 T0412/DOWN observation in the fixture.
+				if want != "down" || string(f.Expected) != "12" || f.Expression != "$sum(items{category: $sum(price)}.*)" {
+					t.Fatal("historical grouping regression changed")
+				}
+				want = "up"
+			}
 			if got.State != want {
 				t.Fatalf("state=%s want=%s, fixed message=%q", got.State, want, got.Message)
 			}
