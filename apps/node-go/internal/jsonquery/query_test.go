@@ -351,23 +351,18 @@ func TestResourceBoundsAndRecovery(t *testing.T) {
 		{"range", "$sum([1..10001])", "down"},
 		{"depth", "($f := function($n){$n = 0 ? 0 : 1 + $f($n-1)}; $f(1000))", "down"},
 		{"output", "$pad('x', 1048577, 'x')", "down"},
-		{"allocation", "$length($pad('x', 268435456, 'x'))", "pending"},
+		// Keep the original allocation input, now rejected by JSONata 2.3's
+		// D2016 cap. Kernel memory containment has its own process fixture.
+		{"allocation cap", "$length($pad('x', 268435456, 'x'))", "down"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			start := time.Now()
 			expected := "1"
-			if tt.name == "allocation" {
-				// Without effective resource controls the matching result would be
-				// UP, rather than merely miss an unrelated expected value.
+			if tt.name == "allocation cap" {
 				expected = "268435456"
 			}
 			got := Check(context.Background(), request(tt.expression, expected))
-			// RLIMIT_DATA may return ENOMEM without terminating the process.
-			// Allocation must stop the worker or fail within the VM/parent
-			// deadline, then release its slot for the success control below.
-			boundedAllocation := tt.name == "allocation" && got.State == "down" &&
-				(got.Message == "service check timed out" || got.Message == "service check failed")
-			if got.State != tt.state && !boundedAllocation {
+			if got.State != tt.state || tt.name == "allocation cap" && got.Message != "service check failed" {
 				t.Fatalf("resource result: %+v", got)
 			}
 			if time.Since(start) > 5*time.Second {

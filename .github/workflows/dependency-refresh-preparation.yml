@@ -1,4 +1,4 @@
-name: Dependency refresh preparation
+name: Dependency memory coverage proof
 
 on:
   push:
@@ -9,91 +9,70 @@ permissions:
   contents: read
 
 jobs:
-  dependencies:
+  memory-proof:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.4'
           cache: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '26.13.1'
-          package-manager-cache: false
-      - name: Install locked dependencies on the disposable runner
+      - name: Bind one owned cache and install locked modules on this disposable runner
         run: |
           mkdir -p .canary/tools
           ln -s "$(go env GOROOT)" .canary/tools/go
           echo "GOCACHE=$GITHUB_WORKSPACE/.canary/cache/go-build" >> "$GITHUB_ENV"
           echo 'GOTOOLCHAIN=local' >> "$GITHUB_ENV"
           go mod download
-          npm ci --ignore-scripts --no-audit --no-fund
-      - name: Install optional-service dependencies
-        run: python3 scripts/bounded_validation.py --timeout 180 -- python3 -B scripts/game-query-dependencies.py
-      - name: Regenerate module metadata and attribution under the storage guard
+      - name: Worker memory containment and unchanged JSONata cap/recovery inputs
         run: |
-          set +e
-          python3 scripts/bounded_validation.py --timeout 240 -- python3 -B -c 'import subprocess; subprocess.run(["go", "mod", "tidy"], check=True); subprocess.run(["python3", "scripts/third-party-notices.py"], check=True); subprocess.run(["python3", "scripts/game-query-notices.py"], check=True)'
-          status=$?
+          python3 scripts/bounded_validation.py --timeout 240 -- go test -count=1 -timeout=2m ./apps/node-go/internal/probeworker/process
           cat .canary/work/current/latest.log
-          # This preparation intentionally writes the declared metadata files.
-          # Source-change exit 2 is expected; storage/command failures are not.
-          python3 -c 'import json; r=json.load(open(".canary/work/current/latest.json")); assert r.get("exitCode")==0 and not any(r.get(k) for k in ("error","stopped","cleanupError","pauseRequired")), r'
-          test "$status" -eq 0 -o "$status" -eq 2
-      - name: Retain regenerated metadata
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: dependency-metadata
-          path: |
-            go.mod
-            go.sum
-            THIRD_PARTY_NOTICES.txt
-            third-party-manifest.json
-            services/game-query/THIRD_PARTY_NOTICES.txt
-            services/game-query/third-party-manifest.json
-          retention-days: 1
-      - name: Types, build, runtime provenance and attribution
+          python3 scripts/bounded_validation.py --timeout 240 -- go test -count=1 -timeout=2m ./apps/node-go/internal/jsonquery
+          cat .canary/work/current/latest.log
+      - name: Require the fixed 160 MiB fixture to fail without kernel memory limits
         run: |
-          python3 scripts/bounded_validation.py --timeout 240 -- npm run typecheck
-          python3 scripts/bounded_validation.py --timeout 240 -- npm run build --workspace @uptime-canary/web
-          python3 scripts/bounded_validation.py --timeout 60 -- python3 -B scripts/verify-jsonquery-runtime.py
-          python3 scripts/bounded_validation.py --timeout 180 -- python3 -B scripts/third-party-notices.py --check
-          python3 scripts/bounded_validation.py --timeout 60 -- python3 -B scripts/game-query-notices.py --check
-      - name: Linux Go tests and vet
-        run: |
-          # These unchanged packages passed on 09f4c21 in run 46265382938.
-          # Resume with the repaired JSONata assertions and every unrun package.
-          for package in $(go list ./apps/node-go/...); do
-            case "$package" in
-              */cmd/canary|*/internal/availability|*/internal/browsermonitor|*/internal/canary|*/internal/checkpolicy|*/internal/checks|*/internal/delivery|*/internal/gamedigmonitor|*/internal/globalping|*/internal/heartbeat|*/internal/icmp) continue ;;
-            esac
-            python3 scripts/bounded_validation.py --timeout 900 -- go test -count=1 -timeout=10m "$package"
-            cat .canary/work/current/latest.log
-          done
-          python3 scripts/bounded_validation.py --timeout 300 -- go vet ./apps/node-go/...
-      - name: Query-service and compiler-API compatibility
-        run: |
-          python3 scripts/bounded_validation.py --timeout 180 -- node --test --test-concurrency=1 services/game-query/server.test.mjs
-          python3 scripts/bounded_validation.py --timeout 180 -- node scripts/additional-operations-proof.mjs
-      - name: Dependency advisories
-        run: |
-          export GOBIN="$GITHUB_WORKSPACE/.canary/tools/security"
-          python3 scripts/bounded_validation.py --timeout 240 -- go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
-          python3 scripts/bounded_validation.py --timeout 600 -- python3 -B scripts/security-check.py
-      - name: Retain bounded diagnostics
+          cat > .canary/memory-negative-control.py <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          import subprocess
+          import sys
+          sys.path.insert(0, str(Path('scripts').resolve()))
+          from validation_workspace import guarded_output
+          output = guarded_output('memory-negative-control')
+          original = Path('apps/node-go/internal/probeworker/process/limits_linux.go').resolve()
+          data = original.read_bytes()
+          digest = hashlib.sha256(data).hexdigest()
+          marker = 'func applyChildLimits() error {\n'
+          source = data.decode()
+          assert source.count(marker) == 1
+          # A declared, test-only Go overlay. Production source and parent-death
+          # handling remain intact. The fixture's own ceiling stays 160 MiB.
+          replacement = output / 'limits_linux_without_cap.go'
+          replacement.write_text(source.replace(marker, marker + '\tif os.Getpid() > 0 { return nil }\n', 1))
+          overlay = output / 'overlay.json'
+          overlay.write_text(json.dumps({'Replace': {str(original): str(replacement)}}))
+          result = subprocess.run(['go', 'test', '-count=1', '-timeout=20s', '-overlay', str(overlay), '-run', '^TestRunMemoryLimitAndRecovery$', './apps/node-go/internal/probeworker/process'], capture_output=True, text=True, timeout=120)
+          print(result.stdout)
+          print(result.stderr)
+          assert result.returncode != 0 and 'memory cap failed or worker/admission was not reaped' in result.stdout and 'State:up' in result.stdout, 'Negative control did not expose an uncapped successful worker'
+          assert hashlib.sha256(original.read_bytes()).hexdigest() == digest
+          print('PASS: uncapped worker returned UP; unchanged containment assertion rejected it; production source unchanged')
+          PY
+          python3 scripts/bounded_validation.py --timeout 180 -- python3 -B .canary/memory-negative-control.py
+          cat .canary/work/current/latest.log
+      - name: Retain bounded proof diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dependency-validation
+          name: dependency-memory-validation
           path: |
             .canary/work/current/latest.log
             .canary/work/current/latest.json
             .canary/bounded-checks.json
-            .canary/security-current.json
           include-hidden-files: true
           retention-days: 3

@@ -152,6 +152,27 @@ func testCheck(ctx context.Context, c testConfig) Result {
 			for {
 				runtime.KeepAlive(c.Type)
 			}
+		case "helper-memory":
+			// Signal entry after production child limits are applied. Retain and
+			// touch a fixed 160 MiB: enough to cross the 128 MiB kernel cap,
+			// still bounded if the cap regresses. No engine allocation guard
+			// can make this test pass before memory pressure reaches the child.
+			conn, err := net.DialTimeout("tcp", c.Redis.Address, time.Second)
+			if err != nil {
+				return Result{State: "down", Message: "fixture entry failed"}
+			}
+			_ = conn.Close()
+			var retained [][]byte
+			const fixtureMemoryBytes = 160 << 20
+			for size := 0; size < fixtureMemoryBytes; size += 4 << 20 {
+				chunk := make([]byte, 4<<20)
+				for page := 0; page < len(chunk); page += 4096 {
+					chunk[page] = 1
+				}
+				retained = append(retained, chunk)
+			}
+			runtime.KeepAlive(retained)
+			return Result{State: "up", Message: "memory cap escaped"}
 		case "helper-output":
 			for i := 0; i < 80; i++ {
 				_, _ = io.WriteString(os.Stdout, strings.Repeat("x", 1024))
@@ -348,6 +369,31 @@ func TestRunSynchronousDeadlineCancellationAndReaping(t *testing.T) {
 				t.Fatal("synchronous child escaped deadline")
 			}
 		})
+	}
+}
+
+func TestRunMemoryLimitAndRecovery(t *testing.T) {
+	supported(t)
+	entered := make(chan struct{}, 1)
+	address := fixture(t, func(c net.Conn) error { entered <- struct{}{}; return nil })
+	var cmd *exec.Cmd
+	e := testExecution(t, 1, nil, &cmd, false)
+	start := time.Now()
+	r := runConfigWithExecution(context.Background(), redisConfig(address, "helper-memory"), e)
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("worker did not reach the allocation fixture")
+	}
+	if r.State != "pending" || r.Message != "service worker stopped without a valid result" ||
+		cmd == nil || cmd.ProcessState == nil || cmd.ProcessState.Success() || len(e.slots) != 0 {
+		t.Fatalf("memory cap failed or worker/admission was not reaped: %+v", r)
+	}
+	if time.Since(start) > 4*time.Second {
+		t.Fatal("memory fixture escaped parent deadline")
+	}
+	if next := runConfigWithExecution(context.Background(), redisConfig(address, "helper-environment"), e); next.State != "up" || len(e.slots) != 0 {
+		t.Fatalf("memory failure did not release worker capacity: %+v", next)
 	}
 }
 

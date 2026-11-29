@@ -226,7 +226,7 @@ pending. See the [service guide](docs/game-server-monitors.md) for limits.
   credentials and offered/required subprotocols. TCP can require a valid TLS
   handshake immediately after connecting.
 - **JSONata:** HTTP, MQTT, MongoDB and SNMP conditions run official JSONata
-  2.2.2 in the node's bounded worker through Goja; no Node.js is needed by the
+  2.3.0 in the node's bounded worker through Goja; no Node.js is needed by the
   independent node. Its finite-value and result-comparison profile is
   deliberately narrower than unrestricted JavaScript JSONata.
 

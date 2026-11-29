@@ -102,6 +102,13 @@ compare both patched assets against unmodified 2.3.0, including its padding cap.
 JSONata's new syntax and upstream fixes can change expression results; nodes
 sharing monitoring configurations should use the same dependency revision.
 
+The historical 256 MiB padding-allocation input now verifies cap rejection and
+recovery, rather than claiming to exercise kernel memory containment. A
+separate worker-process fixture reaches its allocation body after production
+child limits are applied, retains and touches at most 160 MiB, and requires
+termination, reaping and admission-slot recovery under the 128 MiB kernel cap.
+It is independent of JSONata's allocation guard and exists only in test code.
+
 Go **1.27.4**, Node **26.13.1 LTS**, Alpine **3.24.4**, React **19.3.1**,
 TypeScript **7.0.2**, GameDig **5.3.3**, PM2 **7.1.2**, the XML parser override,
 CI action commits, Trivy and govulncheck were already current. Docker base
