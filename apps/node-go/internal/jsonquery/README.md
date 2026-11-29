@@ -1,6 +1,6 @@
 # JSONata monitor conditions
 
-Protocol 14 evaluates the official JSONata **2.2.2** source inside the existing
+Protocol 14 introduced the official JSONata runtime; it now evaluates **2.3.0** inside the existing
 disposable worker. The former Go evaluator is retained for historical regression
 coverage; production has no fallback to it. Public `Config`, `Request`, `Check`,
 `WorkerHandler` and `CheckInWorker` interfaces are unchanged.
@@ -48,7 +48,7 @@ not be treated as cross-node agreement values.
 
 ## Provenance and maintenance
 
-- [jsvm/upstream.json](jsvm/upstream.json) pins JSONata 2.2.2, its upstream
+- [jsvm/upstream.json](jsvm/upstream.json) pins JSONata 2.3.0, its upstream
   commit, canonical source, patch and embedded asset hashes.
 - [jsvm/jsonata-guard.patch](jsvm/jsonata-guard.patch) records the complete
   upstream-to-canonical change. The embedded file is esbuild 0.28.2 output

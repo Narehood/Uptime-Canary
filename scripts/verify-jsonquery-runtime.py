@@ -41,7 +41,7 @@ def verify_goja(root=ROOT):
 def verify(root=ROOT):
     runtime = root / "apps/node-go/internal/jsonquery/jsvm"
     meta = json.loads(checked_file(runtime, "upstream.json"))
-    if meta["module"] != "jsonata" or meta["version"] != "2.2.2" or not re.fullmatch(r"[0-9a-f]{40}", meta["commit"]):
+    if meta["module"] != "jsonata" or meta["version"] != "2.3.0" or not re.fullmatch(r"[0-9a-f]{40}", meta["commit"]):
         raise ValueError("Invalid runtime identity")
     for name, key in (("jsonata.js", "bundleSha256"), ("jsonata-source.js", "canonicalSha256"),
                       ("jsonata-guard.patch", "patchSha256"), ("resource-official-jsonata.js", "unmodifiedSha256"),

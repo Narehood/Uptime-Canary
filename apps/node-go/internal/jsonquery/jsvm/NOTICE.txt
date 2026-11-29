@@ -1,4 +1,4 @@
-JSONata 2.2.2, upstream commit 6c7e95fdbf4405a1e741852a7cd8cd985b4305bb.
+JSONata 2.3.0, upstream commit d19d8d7cb1a63d33a4a2b06abd20f42c0693f764.
 Copyright IBM Corp. 2015-2025 and other contributors. MIT terms: LICENSE.
 
 Canary changes add finite-intermediate and container depth/visit checks,

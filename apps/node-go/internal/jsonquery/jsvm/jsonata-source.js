@@ -31,6 +31,10 @@ const dateTime = (function () {
      * @returns {string} - representation in words
      */
     function numberToWords(value, ordinal) {
+        if (isNaN(value)) {
+            // a component of a date that is out of range - formatted as an empty string, as in roman numerals and letters
+            return '';
+        }
         var lookup = function (num, prev, ord) {
             var words = '';
             if (num <= 19) {
@@ -94,6 +98,14 @@ const dateTime = (function () {
         wordValues[lword] = val;
         wordValues[lword + 'th'] = val;
     });
+    // the words that can make up a number when parsing, in upper case and grouped by their first letter.
+    // The order of the words in each group matters - it's the order that they are tried in (see the words cursor in matchParts)
+    const wordsByInitial = Object.create(null);
+    utils.keys(wordValues).concat('and').forEach(function (word) {
+        const upper = word.toUpperCase();
+        const initial = upper.charAt(0);
+        wordsByInitial[initial] = (wordsByInitial[initial] || []).concat(upper);
+    });
 
     /**
      * Converts a number in english words to numeric value
@@ -136,6 +148,10 @@ const dateTime = (function () {
         [1, 'i']
     ];
 
+    // the largest number that is formatted in roman numerals - ten thousand Ms.  §4.6.1 allows an upper bound, and
+    // larger numbers are formatted using the format token 1
+    const maxRoman = 1e7;
+
     const romanValues = {'M': 1000, 'D': 500, 'C': 100, 'L': 50, 'X': 10, 'V': 5, 'I': 1};
 
     /**
@@ -144,13 +160,15 @@ const dateTime = (function () {
      * @returns {string} - the number in roman numerals
      */
     function decimalToRoman(value) {
-        for (var index = 0; index < romanNumerals.length; index++) {
-            const numeral = romanNumerals[index];
-            if (value >= numeral[0]) {
-                return numeral[1] + decimalToRoman(value - numeral[0]);
+        let roman = '';
+        romanNumerals.forEach(function (numeral) {
+            const count = Math.floor(value / numeral[0]);
+            if (count > 0) {
+                roman += numeral[1].repeat(count);
+                value -= count * numeral[0];
             }
-        }
-        return '';
+        });
+        return roman;
     }
 
     /**
@@ -253,9 +271,14 @@ const dateTime = (function () {
                 formattedInteger = decimalToLetters(value, format.case === tcase.UPPER ? 'A' : 'a');
                 break;
             case formats.ROMAN:
-                formattedInteger = decimalToRoman(value);
-                if (format.case === tcase.UPPER) {
-                    formattedInteger = formattedInteger.toUpperCase();
+                if (value > maxRoman) {
+                    // there's no numeral larger than M, so a large number would be a long run of them
+                    formattedInteger = utils.decimalDigitsToString(utils.decimalDigits(value), 0);
+                } else {
+                    formattedInteger = decimalToRoman(value);
+                    if (format.case === tcase.UPPER) {
+                        formattedInteger = formattedInteger.toUpperCase();
+                    }
                 }
                 break;
             case formats.WORDS:
@@ -267,7 +290,7 @@ const dateTime = (function () {
                 }
                 break;
             case formats.DECIMAL:
-                formattedInteger = '' + value;
+                formattedInteger = utils.decimalDigitsToString(utils.decimalDigits(value), 0);
                 // TODO use functionPad
                 var padLength = format.mandatoryDigits - formattedInteger.length;
                 if (padLength > 0) {
@@ -444,8 +467,9 @@ const dateTime = (function () {
                         // find the greatest common divisor of all the positions
                         const factor = indexes.reduce(gcd);
                         // is every position separated by this divisor? If so, it's regular
+                        const positions = new Set(indexes);
                         for (let index = 1; index <= indexes.length; index++) {
-                            if (indexes.indexOf(index * factor) === -1) {
+                            if (!positions.has(index * factor)) {
                                 return 0;
                             }
                         }
@@ -481,17 +505,58 @@ const dateTime = (function () {
         P: 'n', m: '01', s: '01', f: '1', Z: '01:01', z: '01:01', C: 'n', E: 'n'
     };
 
+    // the largest width modifier allowed in a date/time picture string.  The width of a component is padded to the minimum
+    // width, so a large width modifier in a short picture string would produce a long string from a small expression
+    const maxWidthModifier = 100;
+
+    // matching a timestamp takes time and memory proportional to the number of positions in it (its length plus one)
+    // times the number of parts in the picture string.  Limit that to one million (1e6), which is far more than any
+    // real timestamp needs
+    const maxMatchSize = 1e6;
+
+    /**
+     * The format of fractional seconds (§9.8.4.5), and the least and most digits that they are formatted with
+     * @param {object} markerSpec - the analysed marker
+     * @returns {{picture: Array, format: object, minDigits: number, maxDigits: number}} - the format
+     */
+    function fractionalSecondsFormat(markerSpec) {
+        const picture = stringToArray(markerSpec.presentation1);
+        // Append an empty modifier so semicolons in the primary token remain grouping signs.
+        const format = analyseIntegerPicture(markerSpec.presentation1 + ';');
+        let minDigits = format.mandatoryDigits;
+        let maxDigits = minDigits + format.optionalDigits;
+        if (markerSpec.width) {
+            if (markerSpec.width.min !== undefined) {
+                minDigits = Math.max(minDigits, markerSpec.width.min);
+            }
+            maxDigits = Math.max(maxDigits, minDigits);
+            if (markerSpec.width.max !== undefined) {
+                maxDigits = Math.max(maxDigits, markerSpec.width.max);
+            }
+        } else if (picture.length === 1) {
+            maxDigits = 3; // a single digit allows the full millisecond precision
+        }
+        return {picture, format, minDigits, maxDigits};
+    }
+
     // §9.8.4.1 the format specifier is an array of string literals and variable markers
     /**
      * analyse the date-time picture string
      * @param {string} picture - picture string
-     * @returns {{type: string, parts: Array}} - the analysed string
+     * @param {number} [maxLength] - when parsing, the length of the timestamp
+     * @returns {{type: string, parts: Array}} - the analysed string, or null if the timestamp is too short to match
+     *   the picture string, or too long to match it in reasonable time
      */
-    function analyseDateTimePicture(picture) {
+    function analyseDateTimePicture(picture, maxLength) {
         var spec = [];
         const format = {
             type: 'datetime',
             parts: spec
+        };
+        // a timestamp needs all the characters of each literal, and at least one character for each marker
+        let minLength = 0;
+        const cannotMatch = function () {
+            return maxLength !== undefined && (minLength > maxLength || spec.length * (maxLength + 1) > maxMatchSize);
         };
         const addLiteral = function (start, end) {
             if (end > start) {
@@ -500,10 +565,12 @@ const dateTime = (function () {
                 // what if there are instances of single ']' ? - the spec doesn't say
                 literal = literal.split(']]').join(']');
                 spec.push({type: 'literal', value: literal});
+                minLength += literal.length;
             }
         };
 
         var start = 0, pos = 0;
+        // the whole picture string is analysed, so that it's an error if it's invalid, however long the timestamp is
         while (pos < picture.length) {
             if (picture.charAt(pos) === '[') {
                 // check it's not a doubled [[
@@ -511,6 +578,7 @@ const dateTime = (function () {
                     // literal [
                     addLiteral(start, pos);
                     spec.push({type: 'literal', value: '['});
+                    minLength++;
                     pos += 2;
                     start = pos;
                     continue;
@@ -547,7 +615,14 @@ const dateTime = (function () {
                             return undefined;
                         } else {
                             // TODO validate wm is an unsigned int
-                            return parseInt(wm);
+                            const width = parseInt(wm);
+                            if (width > maxWidthModifier) {
+                                throw {
+                                    code: 'D3142',
+                                    value: wm
+                                };
+                            }
+                            return width;
                         }
                     };
                     if (dash === -1) {
@@ -626,9 +701,11 @@ const dateTime = (function () {
                             }
                         }
                     }
-                    // if the previous part is also an integer with no intervening markup, then its width for parsing must be precisely defined
+                    // if the previous part is also an integer with no intervening markup, then its width for parsing must be
+                    // precisely defined - unless this part can't start with a digit, so there's no doubt where the previous one ends.
+                    // Fractional seconds are always parsed as digits, whatever their presentation
                     const previousPart = spec[spec.length - 1];
-                    if (previousPart && previousPart.integerFormat) {
+                    if (previousPart && previousPart.integerFormat && (def.integerFormat.primary === formats.DECIMAL || def.component === 'f')) {
                         previousPart.integerFormat.parseWidth = previousPart.integerFormat.mandatoryDigits;
                     }
                 }
@@ -636,12 +713,13 @@ const dateTime = (function () {
                     def.integerFormat = analyseIntegerPicture(def.presentation1);
                 }
                 spec.push(def);
+                minLength++;
                 start = pos + 1;
             }
             pos++;
         }
         addLiteral(start, pos);
-        return format;
+        return cannotMatch() ? null : format;
     }
 
     const days = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -840,8 +918,8 @@ const dateTime = (function () {
             // parse the hour and minute offsets
             // assume for now the format supplied is +hhmm
             const offset = parseInt(timezone);
-            offsetHours = Math.floor(offset / 100);
             offsetMinutes = offset % 100;
+            offsetHours = (offset - offsetMinutes) / 100;
         }
 
         var formatComponent = function (date, markerSpec) {
@@ -866,6 +944,10 @@ const dateTime = (function () {
                             value: markerSpec.component
                         };
                     }
+                    if (componentValue === undefined) {
+                        // the date is out of range - formatted as an empty string, as in roman numerals and letters
+                        componentValue = '';
+                    }
                     if (markerSpec.names === tcase.UPPER) {
                         componentValue = componentValue.toUpperCase();
                     } else if (markerSpec.names === tcase.LOWER) {
@@ -878,22 +960,52 @@ const dateTime = (function () {
                     componentValue = _formatInteger(componentValue, markerSpec.integerFormat);
                 }
             } else if (markerSpec.component === 'f') {
-                // TODO §9.8.4.5 Formatting Fractional Seconds
-                componentValue = _formatInteger(componentValue, markerSpec.integerFormat);
+                // §9.8.4.5 Formatting Fractional Seconds
+                if (markerSpec.names) {
+                    throw {
+                        code: 'D3133',
+                        value: markerSpec.component
+                    };
+                }
+                if (markerSpec.integerFormat.primary !== formats.DECIMAL || isNaN(componentValue)) {
+                    componentValue = _formatInteger(componentValue, markerSpec.integerFormat);
+                } else {
+                    const {picture, format, minDigits, maxDigits} = fractionalSecondsFormat(markerSpec);
+
+                    let fraction = ('00' + componentValue).slice(-3).replace(/0+$/, '');
+                    if (fraction.length < minDigits) {
+                        fraction += new Array(minDigits - fraction.length + 1).join('0');
+                    }
+                    // Pad and truncate on the right, without rounding into the next second.
+                    const digits = stringToArray(fraction.substring(0, maxDigits)).map(digit =>
+                        String.fromCodePoint(format.zeroCode + Number(digit)));
+                    // Count grouping positions from the left. The output cannot exceed the
+                    // adjusted picture's width, so separators never need to be extrapolated.
+                    let position = 0;
+                    picture.forEach(character => {
+                        const code = character.codePointAt(0);
+                        if (character === '#' || (code >= format.zeroCode && code <= format.zeroCode + 9)) {
+                            position++;
+                        } else if (position < digits.length) {
+                            digits[position] = character + digits[position];
+                        }
+                    });
+                    componentValue = digits.join('');
+                }
             } else if (markerSpec.component === 'Z' || markerSpec.component === 'z') {
                 // §9.8.4.6 Formatting timezones
                 const offset = offsetHours * 100 + offsetMinutes;
                 if (markerSpec.integerFormat.regular) {
-                    componentValue = _formatInteger(offset, markerSpec.integerFormat);
+                    componentValue = _formatInteger(Math.abs(offset), markerSpec.integerFormat);
                 } else {
                     const numDigits = markerSpec.integerFormat.mandatoryDigits;
                     if (numDigits === 1 || numDigits === 2) {
-                        componentValue = _formatInteger(offsetHours, markerSpec.integerFormat);
+                        componentValue = _formatInteger(Math.abs(offsetHours), markerSpec.integerFormat);
                         if (offsetMinutes !== 0) {
-                            componentValue += ':' + formatInteger(offsetMinutes, '00');
+                            componentValue += ':' + formatInteger(Math.abs(offsetMinutes), '00');
                         }
                     } else if (numDigits === 3 || numDigits === 4) {
-                        componentValue = _formatInteger(offset, markerSpec.integerFormat);
+                        componentValue = _formatInteger(Math.abs(offset), markerSpec.integerFormat);
                     } else {
                         throw {
                             code: 'D3134',
@@ -901,9 +1013,7 @@ const dateTime = (function () {
                         };
                     }
                 }
-                if (offset >= 0) {
-                    componentValue = '+' + componentValue;
-                }
+                componentValue = (offset < 0 ? '-' : '+') + componentValue;
                 if (markerSpec.component === 'z') {
                     componentValue = 'GMT' + componentValue;
                 }
@@ -948,63 +1058,150 @@ const dateTime = (function () {
     }
 
     /**
-     * Generate a regex to parse integers or timestamps
-     * @param {object} formatSpec - object representing the format
-     * @returns {object} - regex
+     * Convert the digits of a number from a decimal digit family to ASCII digits.  Any other characters are left as they
+     * are, so that parseInt reads (or stops at) them as it would anyway
+     * @param {string} digits - the number
+     * @param {number} zeroCode - the code point of the zero digit of the family
+     * @returns {string} - the number in ASCII digits
      */
-    function generateRegex(formatSpec) {
+    function toAsciiDigits(digits, zeroCode) {
+        let result = '', codes = [];
+        for (const char of digits) {
+            const code = char.codePointAt(0);
+            codes.push(code >= zeroCode && code <= zeroCode + 9 ? code - zeroCode + 0x30 : code);
+            // convert in chunks, since String.fromCodePoint can't take an unlimited number of arguments
+            if (codes.length === 8192) {
+                result += String.fromCodePoint.apply(null, codes);
+                codes = [];
+            }
+        }
+        return result + String.fromCodePoint.apply(null, codes);
+    }
+
+    /**
+     * Remove the grouping separators of an integer picture string from a number, in one pass over the number
+     * @param {string} digits - the number
+     * @param {object} formatSpec - the analysed integer picture string
+     * @returns {string} - the number without its grouping separators
+     */
+    function removeGroupingSeparators(digits, formatSpec) {
+        const separators = formatSpec.regular ? [formatSpec.groupingSeparators] : formatSpec.groupingSeparators;
+        if (separators.length === 0) {
+            return digits;
+        }
+        const characters = new Set(separators.map(separator => separator.character));
+        let result = '', start = 0, pos = 0;
+        // step through the code points, since a separator can be outside the Basic Multilingual Plane
+        for (const char of digits) {
+            if (characters.has(char)) {
+                result += digits.substring(start, pos);
+                start = pos + char.length;
+            }
+            pos += char.length;
+        }
+        return result + digits.substring(start);
+    }
+
+    // sets of characters for matching parts of a timestamp - in upper case, since timestamps are matched case-insensitively
+    const digitChars = '0123456789';
+    const letterChars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const romanChars = 'MDCLXVI';
+    const wordSeparators = '-, ';
+    const ordinalSuffixes = ['TH', 'ST', 'ND', 'RD'];
+
+    /**
+     * Generate a matcher to parse integers or timestamps
+     * @param {object} formatSpec - object representing the format
+     * @returns {object} - matcher
+     */
+    function generateMatcher(formatSpec) {
         var matcher = Object.create(null);
         if (formatSpec.type === 'datetime') {
             matcher.type = 'datetime';
+            // each part matches one of:
+            //   literal - the given text
+            //   words - a number in words
+            //   chars - a run of these characters, either the longest that lets the rest of the timestamp match,
+            //           or a fixed number of them (width), and optionally followed by an ordinal suffix (ordinal).
+            //           A timezone has a prefix before the run, and the run can be split by a separator (hours and minutes)
             matcher.parts = formatSpec.parts.map(function (part) {
                 var res = Object.create(null);
                 if (part.type === 'literal') {
-                    res.regex = part.value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                    res.literal = canonicalize(part.value);
                 } else if (part.component === 'Z' || part.component === 'z') {
                     // timezone
                     let separator;
                     if (!Array.isArray(part.integerFormat.groupingSeparators)) {
                         separator = part.integerFormat.groupingSeparators;
                     }
-                    res.regex = '';
-                    if (part.component === 'z') {
-                        res.regex = 'GMT';
-                    }
-                    res.regex += '[-+][0-9]+';
+                    // the possible characters at each position of the prefix
+                    res.prefix = part.component === 'z' ? ['G', 'M', 'T', '-+'] : ['-+'];
+                    res.chars = digitChars;
                     if (separator) {
-                        res.regex += separator.character + '[0-9]+';
+                        res.separator = canonicalize(separator.character);
+                    } else if (part.integerFormat.mandatoryDigits <= 2) {
+                        // [Z0] and [Z01] format any minutes as two digits after a colon
+                        res.minutes = true;
+                    }
+                    // if directly followed by another number in digits, then the number of digits (after any separator) is fixed,
+                    // if the timezone is always formatted with that many: the minutes after a separator, and the hours in [Z01]
+                    // or the hours and minutes in [Z0001].  Otherwise, it's matched like any other number of digits
+                    if (part.integerFormat.parseWidth) {
+                        if (separator) {
+                            res.width = separator.position;
+                        } else if (part.integerFormat.mandatoryDigits === 2 || part.integerFormat.mandatoryDigits === 4) {
+                            res.width = part.integerFormat.mandatoryDigits;
+                        }
                     }
                     res.parse = function(value) {
                         if (part.component === 'z') {
                             value = value.substring(3); // remove the leading GMT
                         }
+                        // the sign applies to both the hours and the minutes, including offsets such as -00:30
+                        const sign = value.charAt(0) === '-' ? -1 : 1;
+                        value = value.substring(1);
                         let offsetHours = 0, offsetMinutes = 0;
                         if (separator) {
-                            offsetHours = Number.parseInt(value.substring(0, value.indexOf(separator.character)));
-                            offsetMinutes = Number.parseInt(value.substring(value.indexOf(separator.character) + 1));
+                            // the separator could be the same as the sign, and it is matched case-insensitively
+                            const position = canonicalize(value).indexOf(canonicalize(separator.character));
+                            offsetHours = Number.parseInt(value.substring(0, position));
+                            offsetMinutes = Number.parseInt(value.substring(position + separator.character.length));
+                        } else if (value.indexOf(':') !== -1) {
+                            // the minutes after a colon, from [Z0] or [Z01]
+                            offsetHours = Number.parseInt(value.substring(0, value.indexOf(':')));
+                            offsetMinutes = Number.parseInt(value.substring(value.indexOf(':') + 1));
                         } else {
                             // depends on number of digits
-                            const numdigits = value.length - 1;
+                            const numdigits = value.length;
                             if (numdigits <= 2) {
                                 // just hour offset
                                 offsetHours = Number.parseInt(value);
                             } else {
-                                offsetHours = Number.parseInt(value.substring(0, 3));
-                                offsetMinutes = Number.parseInt(value.substring(3));
+                                offsetHours = Number.parseInt(value.substring(0, numdigits - 2));
+                                offsetMinutes = Number.parseInt(value.substring(numdigits - 2));
                             }
                         }
-                        return offsetHours * 60 + offsetMinutes;
+                        return sign * (offsetHours * 60 + offsetMinutes);
                     };
                 } else if (part.component === 'f') {
-                    res.regex = '[0-9]+';
+                    res.chars = digitChars;
+                    // if directly followed by another number in digits, then the number of digits is fixed, if the fractional
+                    // seconds are always formatted with the same number of digits.  Otherwise, they're matched like any other
+                    // number of digits
+                    if (part.integerFormat && part.integerFormat.parseWidth && part.integerFormat.primary === formats.DECIMAL) {
+                        const format = fractionalSecondsFormat(part);
+                        if (format.minDigits === format.maxDigits) {
+                            res.width = format.minDigits;
+                        }
+                    }
                     res.parse = function(value) {
                         return parseFloat('0.' + value.substring(0, 3)) * 1000;
                     };
                 } else if (part.integerFormat) {
-                    res = generateRegex(part.integerFormat);
+                    res = generateMatcher(part.integerFormat);
                 } else {
                     // must be a month or day name
-                    res.regex = '[a-zA-Z]+';
+                    res.chars = letterChars;
                     var lookup = Object.create(null);
                     if (part.component === 'M' || part.component === 'x') {
                         // months
@@ -1027,7 +1224,8 @@ const dateTime = (function () {
                             }
                         });
                     } else if (part.component === 'P') {
-                        lookup = {'am': 0, 'AM': 0, 'pm': 1, 'PM': 1};
+                        lookup.am = lookup.AM = 0;
+                        lookup.pm = lookup.PM = 1;
                     } else {
                         // unsupported 'name' option for this component
                         throw {
@@ -1048,34 +1246,27 @@ const dateTime = (function () {
 
             switch (formatSpec.primary) {
                 case formats.LETTERS:
-                    matcher.regex = isUpper ? '[A-Z]+' : '[a-z]+';
+                    matcher.chars = letterChars;
                     matcher.parse = function (value) {
                         return lettersToDecimal(value, isUpper ? 'A' : 'a');
                     };
                     break;
                 case formats.ROMAN:
-                    matcher.regex = isUpper ? '[MDCLXVI]+' : '[mdclxvi]+';
+                    matcher.chars = romanChars;
                     matcher.parse = function (value) {
                         return romanToDecimal(isUpper ? value : value.toUpperCase());
                     };
                     break;
                 case formats.WORDS:
-                    matcher.regex = '(?:' + utils.keys(wordValues).concat('and', '[\\-, ]').join('|') + ')+';
+                    matcher.words = true;
                     matcher.parse = function (value) {
                         return wordsToNumber(value.toLowerCase());
                     };
                     break;
                 case formats.DECIMAL:
-                    matcher.regex = '[0-9]';
-                    if (formatSpec.parseWidth) {
-                        matcher.regex += `{${formatSpec.parseWidth}}`;
-                    } else {
-                        matcher.regex += '+';
-                    }
-                    if (formatSpec.ordinal) {
-                        // ordinals
-                        matcher.regex += '(?:th|st|nd|rd)';
-                    }
+                    matcher.chars = digitChars;
+                    matcher.width = formatSpec.parseWidth;
+                    matcher.ordinal = formatSpec.ordinal;
                     matcher.parse = function (value) {
                         let digits = value;
                         if (formatSpec.ordinal) {
@@ -1083,16 +1274,9 @@ const dateTime = (function () {
                             digits = value.substring(0, value.length - 2);
                         }
                         // strip out the separators
-                        if (formatSpec.regular) {
-                            digits = digits.split(',').join('');
-                        } else {
-                            formatSpec.groupingSeparators.forEach(sep => {
-                                digits = digits.split(sep.character).join('');
-                            });
-                        }
+                        digits = removeGroupingSeparators(digits, formatSpec);
                         if (formatSpec.zeroCode !== 0x30) {
-                            // apply offset
-                            digits = digits.split('').map(char => String.fromCodePoint(char.codePointAt(0) - formatSpec.zeroCode + 0x30)).join('');
+                            digits = toAsciiDigits(digits, formatSpec.zeroCode);
                         }
                         return parseInt(digits);
                     };
@@ -1109,6 +1293,277 @@ const dateTime = (function () {
     }
 
     /**
+     * Converts a string to the form used to compare strings case-insensitively, in the same way as a regex with
+     * the 'i' flag: each character in upper case, unless that would change its length or make a non-ASCII character ASCII
+     * @param {string} str - the string to convert
+     * @returns {string} - the converted string, which has the same length
+     */
+    function canonicalize(str) {
+        if (/^[\x00-\x7f]*$/.test(str)) { // eslint-disable-line no-control-regex
+            return str.toUpperCase();
+        }
+        // build the result in an array of code units, since a string built one character at a time takes many times
+        // more memory than the result
+        const codes = new Uint16Array(str.length);
+        for (let i = 0; i < str.length; i++) {
+            const ch = str.charAt(i);
+            const upper = ch.toUpperCase();
+            codes[i] = (upper.length === 1 && !(ch.charCodeAt(0) >= 128 && upper.charCodeAt(0) < 128) ? upper : ch).charCodeAt(0);
+        }
+        let result = '';
+        for (let i = 0; i < codes.length; i += 8192) {
+            result += String.fromCharCode.apply(null, codes.subarray(i, i + 8192));
+        }
+        return result;
+    }
+
+    // flags recorded for each part of the picture string at each position in the timestamp
+    const FAILED = 1; // the rest of the picture string can't be matched from this part at this position
+    const VISITED = 2; // a number in words has already been continued from this position (see the words cursor)
+
+    /**
+     * Match a timestamp against the parts of a picture string, finding the same match as the regex made by
+     * concatenating a capturing group for each part.  Like a backtracking regex engine, it tries the possible matches
+     * of each part in turn, in the same order, until the rest of the timestamp matches the rest of the parts.
+     * Unlike a regex, it never tries to match the rest of the parts from the same part and position twice, so it takes
+     * time proportional to the length of the timestamp times the number of parts, however the picture string is
+     * constructed.  On a timestamp that doesn't match, a regex can take time that grows exponentially with the number
+     * of parts that can match the same characters (a ReDoS attack).  The timestamp's length plus one, times the number of
+     * parts, must be no more than maxMatchSize, which analyseDateTimePicture checks when parsing
+     * @param {Array} parts - the parts of the picture string, as generated by generateMatcher
+     * @param {string} timestamp - the timestamp to match
+     * @returns {Array} - the text matching each part, or null if the timestamp doesn't match
+     */
+    function matchParts(parts, timestamp) {
+        const count = parts.length;
+        const stride = timestamp.length + 1;
+        if (count === 0) {
+            return timestamp.length === 0 ? [] : null;
+        }
+        const text = canonicalize(timestamp);
+        const length = text.length;
+        const memo = new Uint8Array(stride * count);
+        const runEnds = Object.create(null);
+        const literalStarts = Object.create(null);
+        // for each part that matches a range of positions, the lowest position tried, plus one (zero if none tried yet)
+        const lowestTried = new Int32Array(stride * count);
+
+        // whether the literal text occurs at the given position.  All the positions where it occurs are found the first
+        // time, in one pass over the timestamp (Knuth-Morris-Pratt), so that each test takes constant time however long
+        // the literal is
+        const literalAt = function (literal, pos) {
+            let starts = literalStarts[literal];
+            if (!starts) {
+                // the length of the longest proper prefix of the literal that is also a suffix of each prefix of it
+                const overlap = new Int32Array(literal.length);
+                for (let ii = 1, kk = 0; ii < literal.length; ii++) {
+                    while (kk > 0 && literal.charAt(ii) !== literal.charAt(kk)) {
+                        kk = overlap[kk - 1];
+                    }
+                    if (literal.charAt(ii) === literal.charAt(kk)) {
+                        kk++;
+                    }
+                    overlap[ii] = kk;
+                }
+                starts = new Uint8Array(stride);
+                for (let ii = 0, kk = 0; ii < length; ii++) {
+                    while (kk > 0 && text.charAt(ii) !== literal.charAt(kk)) {
+                        kk = overlap[kk - 1];
+                    }
+                    if (text.charAt(ii) === literal.charAt(kk)) {
+                        kk++;
+                    }
+                    if (kk === literal.length) {
+                        starts[ii - kk + 1] = 1;
+                        kk = overlap[kk - 1];
+                    }
+                }
+                literalStarts[literal] = starts;
+            }
+            return starts[pos] === 1;
+        };
+
+        // the position after the run of characters from the given set that starts at the given position
+        const runEnd = function (chars, pos) {
+            let ends = runEnds[chars];
+            if (!ends) {
+                ends = new Int32Array(stride);
+                ends[length] = length;
+                for (let ii = length - 1; ii >= 0; ii--) {
+                    ends[ii] = chars.indexOf(text.charAt(ii)) === -1 ? ii : ends[ii + 1];
+                }
+                runEnds[chars] = ends;
+            }
+            return ends[pos];
+        };
+
+        const startsWith = function (str, pos) {
+            return text.substring(pos, pos + str.length) === str;
+        };
+
+        // the words (or separator) that a number in words can continue with at the given position, in the order they are tried
+        const nextWords = function (pos) {
+            const ch = text.charAt(pos);
+            return wordsByInitial[ch] || (ch !== '' && wordSeparators.indexOf(ch) !== -1 ? [ch] : []);
+        };
+
+        // a cursor for each part, which steps through the positions where that part can end, given where it starts,
+        // in the order that a regex would try them.  Only one cursor per part is ever in use at a time
+        const cursors = parts.map(function (part, index) {
+            const base = index * stride;
+            if (part.words) {
+                // a number in words matches like the regex (?:word1|word2|...|[-, ])+ which tries to continue with
+                // each word in turn before ending at the current position.  So the possible ends are tried in the
+                // order of a depth first search through the words, but each position is only searched from once,
+                // since the ends found by searching from the same position again would already have failed
+                const positions = [], options = [], tried = [];
+                let depth = 0;
+                const push = function (pos) {
+                    positions[depth] = pos;
+                    options[depth] = nextWords(pos);
+                    tried[depth] = 0;
+                    depth++;
+                };
+                return {
+                    start: function (pos) {
+                        depth = 0;
+                        if (!(memo[base + pos] & VISITED)) {
+                            push(pos);
+                        }
+                    },
+                    next: function () {
+                        while (depth > 0) {
+                            const top = depth - 1;
+                            if (tried[top] < options[top].length) {
+                                const word = options[top][tried[top]++];
+                                const pos = positions[top] + word.length;
+                                if (startsWith(word, positions[top]) && !(memo[base + pos] & VISITED)) {
+                                    memo[base + pos] |= VISITED;
+                                    push(pos);
+                                }
+                            } else {
+                                depth--;
+                                if (top > 0) {
+                                    return positions[top]; // the number has to have at least one word
+                                }
+                            }
+                        }
+                        return -1;
+                    }
+                };
+            }
+            // otherwise the part can end at a single position, or anywhere in a range of positions which are tried from
+            // the highest to the lowest (like a greedy regex).  Ranges that end at the same position share the record of
+            // the lowest position tried, since the higher positions would already have failed
+            let low = 0, high = -1, key = null, first = -1;
+            const only = function (end) {
+                low = high = end;
+            };
+            return {
+                start: function (pos) {
+                    // no possible ends, unless found below
+                    low = 0;
+                    high = -1;
+                    key = null;
+                    first = -1;
+                    if (part.literal !== undefined) {
+                        if (literalAt(part.literal, pos)) {
+                            only(pos + part.literal.length);
+                        }
+                        return;
+                    }
+                    let from = pos;
+                    if (part.prefix) {
+                        for (let ii = 0; ii < part.prefix.length; ii++) {
+                            if (from === length || part.prefix[ii].indexOf(text.charAt(from)) === -1) {
+                                return;
+                            }
+                            from++;
+                        }
+                    }
+                    if (part.separator) {
+                        // the separator isn't one of the characters before it, so they must all be before it
+                        const head = runEnd(part.chars, from);
+                        if (head === from || !startsWith(part.separator, head)) {
+                            return;
+                        }
+                        from = head + part.separator.length;
+                    }
+                    let end = runEnd(part.chars, from);
+                    if (end === from) {
+                        return;
+                    }
+                    if (part.width) {
+                        // a width that isn't a positive whole number (e.g. from the width modifier [Y,1--2]) can't match anything
+                        if (!(part.width > 0) || from + part.width > end) {
+                            return;
+                        }
+                        end = from + part.width;
+                    }
+                    if (part.minutes && text.charAt(end) === ':' && runEnd(digitChars, end + 1) >= end + 3) {
+                        // the optional minutes of a timezone (two digits after a colon) are tried before the hours on their
+                        // own, as the regex (?::[0-9]{2})? would
+                        first = end + 3;
+                    }
+                    if (!part.width && !part.ordinal) {
+                        key = base + end;
+                        low = from + 1;
+                        high = lowestTried[key] === 0 ? end : Math.min(end, lowestTried[key] - 2);
+                        return;
+                    }
+                    // a fixed number of characters, or all of them if followed by an ordinal suffix (which isn't one of them)
+                    if (!part.ordinal) {
+                        only(end);
+                    } else if (ordinalSuffixes.indexOf(text.substring(end, end + 2)) !== -1) {
+                        only(end + 2);
+                    }
+                },
+                next: function () {
+                    if (first !== -1) {
+                        const end = first;
+                        first = -1;
+                        return end;
+                    }
+                    if (high < low) {
+                        return -1;
+                    }
+                    if (key !== null) {
+                        lowestTried[key] = high + 1;
+                    }
+                    return high--;
+                }
+            };
+        });
+
+        // search for the end of each part in turn, backtracking to the previous part when the current one can't be matched
+        const starts = [], ends = [];
+        let depth = 0;
+        const enter = function (index, pos) {
+            starts[index] = pos;
+            cursors[index].start(pos);
+            depth = index + 1;
+        };
+        enter(0, 0);
+        while (depth > 0) {
+            const index = depth - 1;
+            const end = cursors[index].next();
+            if (end === -1) {
+                memo[index * stride + starts[index]] |= FAILED;
+                depth--;
+            } else if (index === count - 1) {
+                if (end === length) {
+                    ends[index] = end;
+                    return starts.map((start, ii) => timestamp.substring(start, ends[ii]));
+                }
+            } else if (!(memo[(index + 1) * stride + end] & FAILED)) {
+                ends[index] = end;
+                enter(index + 1, end);
+            }
+        }
+        return null;
+    }
+
+    /**
      * parse a string containing an integer as specified by the picture string
      * @param {string} value - the string to parse
      * @param {string} picture - the picture string
@@ -1120,10 +1575,8 @@ const dateTime = (function () {
         }
 
         const formatSpec = analyseIntegerPicture(picture);
-        const matchSpec = generateRegex(formatSpec);
-        //const fullRegex = '^' + matchSpec.regex + '$';
-        //const matcher = new RegExp(fullRegex);
-        // TODO validate input based on the matcher regex
+        const matchSpec = generateMatcher(formatSpec);
+        // TODO validate input using matchParts
         const result = matchSpec.parse(value);
         return result;
     }
@@ -1135,12 +1588,12 @@ const dateTime = (function () {
      * @returns {number} - the parsed timestamp in millis since the epoch
      */
     function parseDateTime(timestamp, picture) {
-        const formatSpec = analyseDateTimePicture(picture);
-        const matchSpec = generateRegex(formatSpec);
-        const fullRegex = '^' + matchSpec.parts.map(part => '(' + part.regex + ')').join('') + '$';
-
-        const matcher = new RegExp(fullRegex, 'i'); // TODO can cache this against the picture
-        var info = matcher.exec(timestamp);
+        const formatSpec = analyseDateTimePicture(picture, timestamp.length);
+        if (formatSpec === null) {
+            return undefined;
+        }
+        const matchSpec = generateMatcher(formatSpec);
+        var info = matchParts(matchSpec.parts, timestamp);
         if (info !== null) {
             // validate what we've just parsed - do we have enough information to create a timestamp?
             // rules:
@@ -1189,8 +1642,8 @@ const dateTime = (function () {
             const tmB = 47;   // binary 101111
 
             const components = Object.create(null);
-            for (let i = 1; i < info.length; i++) {
-                const mpart = matchSpec.parts[i - 1];
+            for (let i = 0; i < info.length; i++) {
+                const mpart = matchSpec.parts[i];
                 if (mpart.parse) {
                     components[mpart.component] = mpart.parse(info[i]);
                 }
@@ -1675,6 +2128,16 @@ const functions = (() => {
         width = Math.trunc(width);
         var padLength = Math.abs(width) - length(str);
         if (padLength > 0) {
+            // limit the length of the padding to ten million characters (1e7) to
+            // protect against excessive memory allocation, consistent with the hard
+            // limit imposed by the range operator (see error D2014)
+            if (padLength > 1e7) {
+                throw {
+                    code: "D2016",
+                    stack: (new Error()).stack,
+                    value: padLength
+                };
+            }
             // Equivalent only for primitive string separators and valid Array lengths.
             // Keep the original coercion/error path for all other partial-native inputs.
             var padding = typeof char === 'string' && Number.isInteger(padLength) && padLength < 4294967295
@@ -1794,7 +2257,7 @@ const functions = (() => {
      */
     async function replace(str, pattern, replacement, limit) {
         // undefined inputs always return undefined
-        if (typeof str === 'undefined') {
+        if (typeof str === 'undefined' || typeof pattern === 'undefined') {
             return undefined;
         }
 
@@ -2083,7 +2546,7 @@ const functions = (() => {
      */
     async function split(str, separator, limit) {
         // undefined inputs always return undefined
-        if (typeof str === 'undefined') {
+        if (typeof str === 'undefined' || typeof separator === 'undefined') {
             return undefined;
         }
 
@@ -2426,7 +2889,10 @@ const functions = (() => {
         // TODO cache the result of the analysis
 
         // format the number
-        // bullet 1: TODO: NaN - not sure we'd ever get this in JSON
+        // bullet 1: JSON can't hold NaN or infinity, but a JavaScript caller can pass them in
+        if (isNaN(value)) {
+            return properties.NaN;
+        }
         var pic;
         // bullet 2:
         if (value >= 0) {
@@ -2443,40 +2909,31 @@ const functions = (() => {
         } else {
             adjustedNumber = value;
         }
-        // bullet 4:
-        // TODO: infinity - not sure we'd ever get this in JSON
+        // bullet 4: this includes a finite number that overflows when multiplied by 100 or 1000
+        if (!isFinite(adjustedNumber)) {
+            return pic.prefix + properties.infinity + pic.suffix;
+        }
+        // bullets 5 & 6 work on the decimal digits of the number rather than on the double itself,
+        // so that scaling the mantissa by a power of ten and rounding it are both exact
         // bullet 5:
-        var mantissa, exponent;
-        if (pic.minimumExponentSize === 0) {
-            mantissa = adjustedNumber;
-        } else {
-            // mantissa * 10^exponent = adjustedNumber
-            var maxMantissa = Math.pow(10, pic.scalingFactor);
-            var minMantissa = Math.pow(10, pic.scalingFactor - 1);
-            mantissa = adjustedNumber;
-            exponent = 0;
-            // Compare magnitudes; previously `mantissa < minMantissa` was
-            // true for every negative mantissa and `0 * 10 === 0` never
-            // crossed the threshold, producing an infinite loop on zero
-            // and negative inputs (#785). For zero the desired exponent is
-            // simply zero — the XPath F&O Bullet 5 says "if N is zero, set
-            // M to zero and E to zero".
-            if (mantissa !== 0) {
-                while (Math.abs(mantissa) < minMantissa) {
-                    mantissa *= 10;
-                    exponent -= 1;
-                }
-                while (Math.abs(mantissa) > maxMantissa) {
-                    mantissa /= 10;
-                    exponent += 1;
-                }
-            }
+        var mantissa = utils.decimalDigits(adjustedNumber);
+        var exponent;
+        if (pic.minimumExponentSize !== 0) {
+            // mantissa * 10^exponent = adjustedNumber, with scalingFactor digits before the decimal point of the
+            // mantissa.  If the number is zero, the mantissa and the exponent are both zero
+            exponent = mantissa.digits === '0' ? 0 : mantissa.digits.length + mantissa.exponent - pic.scalingFactor;
+            mantissa.exponent -= exponent;
         }
         // bullet 6:
-        var roundedNumber = round(mantissa, pic.maximumFactionalPartSize);
+        var roundedNumber = utils.roundDecimalDigits(mantissa, pic.maximumFactionalPartSize);
+        if (typeof exponent !== 'undefined' && roundedNumber.digits !== '0' &&
+            roundedNumber.digits.length + roundedNumber.exponent > pic.scalingFactor) {
+            // rounding has carried the mantissa up to 10^scalingFactor, so divide it by ten
+            roundedNumber = utils.roundDecimalDigits({digits: roundedNumber.digits, exponent: roundedNumber.exponent - 1}, pic.maximumFactionalPartSize);
+            exponent += 1;
+        }
         // bullet 7:
-        var makeString = function (value, dp) {
-            var str = Math.abs(value).toFixed(dp);
+        var makeString = function (str) {
             if (zero_digit !== '0') {
                 str = str.split('').map(function (digit) {
                     if (digit >= '0' && digit <= '9') {
@@ -2488,7 +2945,7 @@ const functions = (() => {
             }
             return str;
         };
-        var stringValue = makeString(roundedNumber, pic.maximumFactionalPartSize);
+        var stringValue = makeString(utils.decimalDigitsToString(roundedNumber, pic.maximumFactionalPartSize));
         var decimalPos = stringValue.indexOf('.');
         if (decimalPos === -1) {
             stringValue = stringValue + decimal_separator;
@@ -2516,8 +2973,10 @@ const functions = (() => {
             }
         } else {
             pic.integerPartGroupingPositions.forEach(function (pos) {
-                stringValue = [stringValue.slice(0, decimalPos - pos), grouping_separator, stringValue.slice(decimalPos - pos)].join('');
-                decimalPos++;
+                if (decimalPos > pos) {
+                    stringValue = [stringValue.slice(0, decimalPos - pos), grouping_separator, stringValue.slice(decimalPos - pos)].join('');
+                    decimalPos++;
+                }
             });
         }
         // bullet 11:
@@ -2532,7 +2991,7 @@ const functions = (() => {
         }
         // bullet 13:
         if (typeof exponent !== 'undefined') {
-            var stringExponent = makeString(exponent, 0);
+            var stringExponent = makeString(String(Math.abs(exponent)));
             padLeft = pic.minimumExponentSize - stringExponent.length;
             if (padLeft > 0) {
                 stringExponent = new Array(padLeft + 1).join(zero_digit) + stringExponent;
@@ -3076,6 +3535,12 @@ const functions = (() => {
         return result;
     }
 
+    // the names of properties that can't be looked up, even when the inherited option allows looking up
+    // properties that an object inherits from its prototype.  They give access to the prototype and constructor of the
+    // object (and so to the Function constructor), or to functions that can change them
+    const blockedProperties = new Set(['__proto__', 'constructor', 'prototype',
+        '__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__']);
+
     /**
      * Return value from an object for a given key
      * @param {Object} input - Object/Array
@@ -3097,7 +3562,10 @@ const functions = (() => {
                     }
                 }
             }
-        } else if (input !== null && typeof input === 'object' && Object.prototype.hasOwnProperty.call(input, key) && !isFunction(input)) {
+        } else if (input !== null && typeof input === 'object' && !isFunction(input) &&
+            (Object.prototype.hasOwnProperty.call(input, key) ||
+             (typeof key === 'string' && this.options && this.options.inherited === true && !blockedProperties.has(key)))) {
+            // an object's own properties can always be looked up, and the properties it inherits only if allowed
             result = input[key];
         }
         return result;
@@ -3230,11 +3698,15 @@ const functions = (() => {
         var result = this.createSequence();
 
         for (const key of utils.keys(obj)) {
-            var func_args = hofFuncArgs(func, obj[key], key, obj);
-            // invoke func
-            var val = await func.apply(this, func_args);
-            if(typeof val !== 'undefined') {
-                result.push(val);
+            // only read an own property: a callback for an earlier key may have deleted this key, so that
+            // obj[key] would otherwise resolve to an inherited property
+            if (Object.prototype.hasOwnProperty.call(obj, key)) {
+                var func_args = hofFuncArgs(func, obj[key], key, obj);
+                // invoke func
+                var val = await func.apply(this, func_args);
+                if(typeof val !== 'undefined') {
+                    result.push(val);
+                }
             }
         }
 
@@ -3346,24 +3818,31 @@ const functions = (() => {
             comp = comparator;
         }
 
+        // iterative merge: a recursive merge would hold one pending call and one copy of the remaining
+        // input per element, so memory would grow quadratically with the array size
         var merge = async function (l, r) {
-            var merge_iter = async function (result, left, right) {
-                if (left.length === 0) {
-                    Array.prototype.push.apply(result, right);
-                } else if (right.length === 0) {
-                    Array.prototype.push.apply(result, left);
-                } else if (await comp(left[0], right[0])) { // invoke the comparator function
+            var merged = [];
+            var leftIndex = 0;
+            var rightIndex = 0;
+            while (leftIndex < l.length && rightIndex < r.length) {
+                if (await comp(l[leftIndex], r[rightIndex])) { // invoke the comparator function
                     // if it returns true - swap left and right
-                    result.push(right[0]);
-                    await merge_iter(result, left, right.slice(1));
+                    merged.push(r[rightIndex]);
+                    rightIndex++;
                 } else {
                     // otherwise keep the same order
-                    result.push(left[0]);
-                    await merge_iter(result, left.slice(1), right);
+                    merged.push(l[leftIndex]);
+                    leftIndex++;
                 }
-            };
-            var merged = [];
-            await merge_iter(merged, l, r);
+            }
+            while (leftIndex < l.length) {
+                merged.push(l[leftIndex]);
+                leftIndex++;
+            }
+            while (rightIndex < r.length) {
+                merged.push(r[rightIndex]);
+                rightIndex++;
+            }
             return merged;
         };
 
@@ -3459,12 +3938,16 @@ const functions = (() => {
         var result = Object.create(null);
 
         for (const item of utils.keys(arg)) {
-            var entry = arg[item];
-            var func_args = hofFuncArgs(func, entry, item, arg);
-            // invoke func
-            var res = await func.apply(this, func_args);
-            if (boolean(res)) {
-                result[item] = entry;
+            // only read an own property: a callback for an earlier key may have deleted this key, so that
+            // arg[item] would otherwise resolve to an inherited property
+            if (Object.prototype.hasOwnProperty.call(arg, item)) {
+                var entry = arg[item];
+                var func_args = hofFuncArgs(func, entry, item, arg);
+                // invoke func
+                var res = await func.apply(this, func_args);
+                if (boolean(res)) {
+                    result[item] = entry;
+                }
             }
         }
 
@@ -3632,6 +4115,9 @@ var jsonata = (function() {
             case 'condition':
                 result = await evaluateCondition(expr, input, environment);
                 break;
+            case 'template':
+                result = await evaluateTemplate(expr, input, environment);
+                break;
             case 'block':
                 result = await evaluateBlock(expr, input, environment);
                 break;
@@ -3665,7 +4151,7 @@ var jsonata = (function() {
 
         if (Object.prototype.hasOwnProperty.call(expr, 'predicate')) {
             for(var ii = 0; ii < expr.predicate.length; ii++) {
-                result = await evaluateFilter(expr.predicate[ii].expr, result, environment);
+                result = await evaluateFilter(expr.predicate[ii].expr, result, environment, ii < expr.predicate.length - 1);
             }
         }
 
@@ -3806,7 +4292,7 @@ var jsonata = (function() {
             var res = await evaluate(expr, input[ii], environment);
             if(expr.stages) {
                 for(var ss = 0; ss < expr.stages.length; ss++) {
-                    res = await evaluateFilter(expr.stages[ss].expr, res, environment);
+                    res = await evaluateFilter(expr.stages[ss].expr, res, environment, ss < expr.stages.length - 1);
                 }
             }
             if(typeof res !== 'undefined') {
@@ -3839,7 +4325,7 @@ var jsonata = (function() {
             var stage = stages[ss];
             switch(stage.type) {
                 case 'filter':
-                    result = await evaluateFilter(stage.expr, result, environment);
+                    result = await evaluateFilter(stage.expr, result, environment, ss < stages.length - 1 && stages[ss + 1].type === 'filter');
                     break;
                 case 'index':
                     for(var ee = 0; ee < result.length; ee++) {
@@ -3893,7 +4379,7 @@ var jsonata = (function() {
             var res = await evaluate(expr, tupleBindings[ee]['@'], stepEnv);
             // res is the binding sequence for the output tuple stream
             if(typeof res !== 'undefined') {
-                if (!Array.isArray(res)) {
+                if (!Array.isArray(res) || (res.cons && !expr.stages)) {
                     res = [res];
                 }
                 for (var bb = 0; bb < res.length; bb++) {
@@ -3932,9 +4418,10 @@ var jsonata = (function() {
      * @param {Object} predicate - filter expression
      * @param {Object} input - Input data to apply predicates against
      * @param {Object} environment - Environment
+     * @param {boolean} chained - another predicate will be applied to the result
      * @returns {*} Result after applying predicates
      */
-    async function evaluateFilter(predicate, input, environment) {
+    async function evaluateFilter(predicate, input, environment, chained) {
         var results = environment.base.createSequence();
         if( input && input.tupleStream) {
             results.tupleStream = true;
@@ -3957,6 +4444,9 @@ var jsonata = (function() {
                 }
             }
         } else {
+            // the position selected by the predicate, while it evaluates to the same number for every item
+            var position;
+            var samePosition = true;
             for (index = 0; index < input.length; index++) {
                 var item = input[index];
                 var context = item;
@@ -3968,6 +4458,8 @@ var jsonata = (function() {
                 var res = await evaluate(predicate, context, env);
                 if (isNumeric(res)) {
                     res = [res];
+                } else {
+                    samePosition = false;
                 }
                 if (isArrayOfNumbers(res)) {
                     Array.prototype.forEach.call(res, function (ires) {
@@ -3977,6 +4469,10 @@ var jsonata = (function() {
                             // count in from end of array
                             ii = input.length + ii;
                         }
+                        if (index > 0 && ii !== position) {
+                            samePosition = false;
+                        }
+                        position = ii;
                         if (ii === index) {
                             results.push(item);
                         }
@@ -3984,6 +4480,12 @@ var jsonata = (function() {
                 } else if (fn.boolean(res)) { // truthy
                     results.push(item);
                 }
+            }
+            if (chained && samePosition && results.length === 1 && Array.isArray(results[0])) {
+                // an expression that evaluates to the same number for every item selects an array the same way
+                // a literal index does, so the next predicate is applied to that array rather than to a sequence
+                // containing it
+                results = results[0];
             }
         }
         return results;
@@ -4007,8 +4509,12 @@ var jsonata = (function() {
             try {
                 return await evaluateBooleanExpression(lhs, evalrhs, op);
             } catch(err) {
-                err.position = expr.position;
-                err.token = op;
+                if (typeof err.position === 'undefined') {
+                    err.position = expr.position;
+                }
+                if (typeof err.token === 'undefined') {
+                    err.token = op;
+                }
                 throw err;
             }
         }
@@ -4127,6 +4633,7 @@ var jsonata = (function() {
     function evaluateName(expr, input, environment) {
         // lookup the 'name' item in the input
         var focus = {
+            options: environment.base.options,
             createSequence: environment.base.createSequence
         };
         return fn.lookup.call(focus, input, expr.value);
@@ -4220,7 +4727,8 @@ var jsonata = (function() {
      */
     function recurseDescendants(input, results) {
         // this is the equivalent of //* in XPath
-        if (!Array.isArray(input)) {
+        // a function is never a descendant, the same as for the single wildcard (*)
+        if (!Array.isArray(input) && !isFunction(input)) {
             results.push(input);
         }
         if (Array.isArray(input)) {
@@ -4436,18 +4944,44 @@ var jsonata = (function() {
      * @returns {string|*} Concatenated string
      */
     function evaluateStringConcat(lhs, rhs) {
-        var result;
+        return castString(lhs).concat(castString(rhs));
+    }
 
-        var lstr = '';
-        var rstr = '';
-        if (typeof lhs !== 'undefined') {
-            lstr = fn.string(lhs);
-        }
-        if (typeof rhs !== 'undefined') {
-            rstr = fn.string(rhs);
-        }
+    /**
+     * Cast a value to string for concatenation, as done by the & operator and template strings
+     * @param {Object} value - value to cast
+     * @returns {string} the empty string if value is undefined, otherwise the result of $string(value)
+     */
+    function castString(value) {
+        return typeof value === 'undefined' ? '' : fn.string(value);
+    }
 
-        result = lstr.concat(rstr);
+    /**
+     * Evaluate template string against input data
+     * Literal text is appended as is; each embedded expression is evaluated and cast like the & operator
+     * @param {Object} expr - JSONata expression
+     * @param {Object} input - Input data to evaluate against
+     * @param {Object} environment - Environment
+     * @returns {string} Evaluated template
+     */
+    async function evaluateTemplate(expr, input, environment) {
+        var result = '';
+        for (var ii = 0; ii < expr.parts.length; ii++) {
+            var part = expr.parts[ii];
+            if (typeof part === 'string') {
+                result += part;
+                continue;
+            }
+            var value = await evaluate(part.expression, input, environment);
+            try {
+                result += castString(value);
+            } catch (err) {
+                // point at the embedded expression whose value could not be cast
+                err.position = part.position;
+                err.token = '{';
+                throw err;
+            }
+        }
         return result;
     }
 
@@ -4707,11 +5241,12 @@ var jsonata = (function() {
                         result.groups.push(match[i]);
                     }
                 }
+                var lastIndex = re.lastIndex;
                 result.next = function() {
-                    if(re.lastIndex >= str.length) {
+                    if(lastIndex >= str.length) {
                         return undefined;
                     } else {
-                        var next = closure(str, re.lastIndex);
+                        var next = closure(str, lastIndex);
                         if(next && next.match === '') {
                             // matches zero length string; this will never progress
                             throw {
@@ -4849,6 +5384,30 @@ var jsonata = (function() {
     }
 
     /**
+     * Collects the objects and arrays that make up a value, by following their own properties
+     * @param {*} value - the value
+     * @returns {WeakSet} the objects and arrays
+     */
+    function objectsWithin(value) {
+        var objects = new WeakSet();
+        var pending = [value];
+        while (pending.length > 0) {
+            var item = pending.pop();
+            if (item !== null && typeof item === 'object' && !isFunction(item) && !objects.has(item)) {
+                objects.add(item);
+                for (const key of Object.keys(item)) {
+                    // only follow the values of data properties, so that no getters are run
+                    var descriptor = Object.getOwnPropertyDescriptor(item, key);
+                    if ('value' in descriptor) {
+                        pending.push(descriptor.value);
+                    }
+                }
+            }
+        }
+        return objects;
+    }
+
+    /**
      * create a transformer function
      * @param {Object} expr - AST for operator
      * @param {Object} input - Input data to evaluate against
@@ -4864,7 +5423,8 @@ var jsonata = (function() {
             }
 
             // this function returns a copy of obj with changes specified by the pattern/operation
-            var cloneFunction = environment.lookup('clone');
+            // Look up $clone from the top-level execution environment.
+            var cloneFunction = environment.base.lookup('clone');
             if(!isFunction(cloneFunction)) {
                 // throw type error
                 throw {
@@ -4879,6 +5439,24 @@ var jsonata = (function() {
                 if(!Array.isArray(matches)) {
                     matches = [matches];
                 }
+                // only the copy can be changed, so check every match before changing any of them.
+                var copy = objectsWithin(result);
+                for (const matched of matches) {
+                    if (Object.prototype.isPrototypeOf.call(Object(matched), result)) {
+                        throw {
+                            code: "D1010",
+                            stack: (new Error()).stack,
+                            position: expr.position
+                        };
+                    }
+                    if (Object(matched) === matched && !copy.has(matched)) {
+                        throw {
+                            code: "D1014",
+                            stack: (new Error()).stack,
+                            position: expr.position
+                        };
+                    }
+                }
                 for(var ii = 0; ii < matches.length; ii++) {
                     var match = matches[ii];
                     // evaluate the update value for each match
@@ -4886,18 +5464,28 @@ var jsonata = (function() {
                     // update must be an object
                     var updateType = typeof update;
                     if(updateType !== 'undefined') {
-                        if(updateType !== 'object' || update === null || Array.isArray(update)) {
-                            // throw type error
+                        if(updateType !== 'object' || update === null || Array.isArray(update) || isFunction(update)) {
                             throw {
                                 code: "T2011",
                                 stack: (new Error()).stack,
                                 position: expr.update.position,
-                                value: update
+                                value: isFunction(update) ? undefined : update
                             };
                         }
-                        // merge the update
+                        // merge the update.  A property named __proto__ is set with defineProperty so that it
+                        // becomes an own data property rather than invoking the prototype setter (which would change
+                        // what the matched object inherits from); all other keys use plain assignment (fast path)
                         for(const prop of utils.keys(update)) {
-                            match[prop] = update[prop];
+                            if (prop === '__proto__') {
+                                Object.defineProperty(match, prop, {
+                                    value: update[prop],
+                                    writable: true,
+                                    enumerable: true,
+                                    configurable: true
+                                });
+                            } else {
+                                match[prop] = update[prop];
+                            }
                         }
                     }
 
@@ -5314,6 +5902,7 @@ var jsonata = (function() {
 
         var focus = {
             environment: env,
+            options: env.base.options,
             createSequence: env.base.createSequence
         };
         var result = proc.apply(focus, args);
@@ -5542,6 +6131,8 @@ var jsonata = (function() {
         "S0104": "The escape sequence \\u must be followed by 4 hex digits",
         "S0105": "Quoted property name must be terminated with a backquote (`)",
         "S0106": "Comment has no closing tag",
+        "S0107": "Template string must be terminated with {{value}}",
+        "S0108": "A } in template string text must be escaped as \\}",
         "S0201": "Syntax error: {{token}}",
         "S0202": "Expected {{value}}, got {{token}}",
         "S0203": "Expected {{value}} before end of expression",
@@ -5576,10 +6167,12 @@ var jsonata = (function() {
         "T1007": "Attempted to partially apply a non-function. Did you mean ${{{token}}}?",
         "T1008": "Attempted to partially apply a non-function",
         "D1009": "Multiple key definitions evaluate to same key: {{value}}",
+        "D1010": "Attempted to access the Javascript object prototype", // Javascript specific
         "T1010": "The matcher function argument passed to function {{token}} does not return the correct object structure",
         "D1011": "Stack overflow. Check for non-terminating recursive function.  Consider rewriting as tail-recursive",
         "D1012": "Evaluation timeout after {{value}} milliseconds. Check for infinite loop",
         "D1013": "Object property names starting with _jsonata_ are reserved for internal use: {{value}}",
+        "D1014": "The location in a transform expression can only match objects in the copy that is being transformed",
         "T2001": "The left side of the {{token}} operator must evaluate to a number",
         "T2002": "The right side of the {{token}} operator must evaluate to a number",
         "T2003": "The left side of the range operator (..) must evaluate to an integer",
@@ -5595,6 +6188,7 @@ var jsonata = (function() {
         "T2013": "The transform expression clones the input object using the $clone() function.  This has been overridden in the current scope by a non-function.",
         "D2014": "The size of the sequence allocated by the range operator (..) must not exceed 1e7.  Attempted to allocate {{value}}.",
         "D2015": "The maximum sequence length of {{value}} was exceeded.",
+        "D2016": "The size of the string requested by the $pad function must not exceed 1e7.  Attempted to allocate {{value}}.",
         "D3001": "Attempting to invoke string function on Infinity or NaN",
         "D3010": "Second argument of replace function cannot be an empty string",
         "D3011": "Fourth argument of replace function must evaluate to a positive number",
@@ -5635,7 +6229,8 @@ var jsonata = (function() {
         "D3138": "The $single() function expected exactly 1 matching result.  Instead it matched more.",
         "D3139": "The $single() function expected exactly 1 matching result.  Instead it matched 0.",
         "D3140": "Malformed URL passed to ${{{functionName}}}(): {{value}}",
-        "D3141": "{{{message}}}"
+        "D3141": "{{{message}}}",
+        "D3142": "A width modifier in a date/time picture string cannot be greater than 100: {{value}}"
     };
 
     /**
@@ -5671,6 +6266,7 @@ var jsonata = (function() {
      * @param {Integer} options.timeout: evaluation timeout
      * @param {Integer} options.stack: max stack depth
      * @param {Integer} options.sequence: max sequence length
+     * @param {Boolean} options.inherited: allow looking up the properties that objects inherit from their prototypes
      * @returns {{evaluate: evaluate, assign: assign}} Evaluated expression
      */
     function jsonata(expr, options) {
@@ -5687,12 +6283,11 @@ var jsonata = (function() {
         }
         var environment = createFrame(staticFrame);
 
-        var timestamp = new Date(); // will be overridden on each call to evalute()
         environment.bind('now', defineFunction(function(picture, timezone) {
-            return datetime.fromMillis(timestamp.getTime(), picture, timezone);
+            return datetime.fromMillis(this.environment.timestamp.getTime(), picture, timezone);
         }, '<s?s?:s>'));
         environment.bind('millis', defineFunction(function() {
-            return timestamp.getTime();
+            return this.environment.timestamp.getTime();
         }, '<:n>'));
 
         return {
@@ -5719,8 +6314,7 @@ var jsonata = (function() {
 
                 // capture the timestamp and put it in the execution environment
                 // the $now() and $millis() functions will return this value - whenever it is called
-                timestamp = new Date();
-                exec_env.timestamp = timestamp;
+                exec_env.timestamp = new Date();
                 exec_env.options = options;
 
                 exec_env.createSequence = function() {
@@ -5885,6 +6479,9 @@ const parser = (() => {
         't': '\t'
     };
 
+    // opening and closing delimiters of template strings
+    var TEMPLATE_DELIMITERS = {'\u00AB': '\u00BB', '<<': '>>'};
+
     // Tokenizer (lexer) - invoked by the parser to return one token at a time
     var tokenizer = function (path) {
         var position = 0;
@@ -5955,7 +6552,96 @@ const parser = (() => {
             };
         };
 
+        // decode the escape sequence whose '\' has just been scanned; position is on the escaped character.
+        // 'extra' lists additional characters that may be escaped as themselves
+        var scanEscape = function (extra) {
+            var currentChar = path.charAt(position);
+            if (Object.prototype.hasOwnProperty.call(escapes, currentChar)) {
+                return escapes[currentChar];
+            }
+            if (currentChar !== '' && extra && extra.indexOf(currentChar) > -1) {
+                return currentChar;
+            }
+            if (currentChar === 'u') {
+                // \u should be followed by 4 hex digits
+                var octets = path.substr(position + 1, 4);
+                if (/^[0-9a-fA-F]{4}$/.test(octets)) {
+                    position += 4;
+                    return String.fromCharCode(parseInt(octets, 16));
+                }
+                throw {
+                    code: "S0104",
+                    stack: (new Error()).stack,
+                    position: position
+                };
+            }
+            // illegal escape sequence
+            throw {
+                code: "S0103",
+                stack: (new Error()).stack,
+                position: position,
+                token: currentChar
+            };
+        };
+
+        // Template strings «...» and <<...>> are tokenized as:
+        //   (template) [ (template-text) | '{' <tokens> '}' ]* (template-end)
+        // The tokenizer keeps a stack with one entry per open template (they can nest inside {}).
+        // Each entry counts the unmatched '{' in the current embedded expression; when it is
+        // zero the tokenizer is scanning literal text, otherwise it is scanning JSONata tokens.
+        // The count only changes where '{' and '}' are lexed as operators (see below), and the
+        // '{' that starts an embedded expression is lexed that way too, taking the count to one.
+        // Keeping this state here means every caller of the lexer (including remainingTokens)
+        // gets the right tokens without having to know about templates.
+        // Reaching the end of input inside template text is not an error here: the lexer returns
+        // null like it does at the end of any expression, and the parser reports the unterminated
+        // template (S0107), so that it can be recovered from in recover mode.
+        var TEMPLATE_ESCAPES = '{}<>\u00AB\u00BB';
+        var templates = [];
+
+        var isTemplateClose = function (template) {
+            // the first '>>' closes a <<...>> template, so '<<a>>>b' is '<<a>>' followed by '>'
+            return path.substr(position, template.close.length) === template.close;
+        };
+
+        var nextTemplateToken = function (template) {
+            if (position >= length) {
+                return null;
+            }
+            if (isTemplateClose(template)) {
+                position += template.close.length;
+                templates.pop();
+                return create('template-end', template.close);
+            }
+            // literal text up to the next unescaped '{' or the closing delimiter
+            var text = '';
+            while (position < length && path.charAt(position) !== '{' && !isTemplateClose(template)) {
+                var currentChar = path.charAt(position);
+                if (currentChar === '\\') {
+                    position++;
+                    text += scanEscape(TEMPLATE_ESCAPES);
+                } else if (currentChar === '}') {
+                    // a literal '}' must be escaped, so that a stray brace is reported rather than kept as text
+                    throw {
+                        code: "S0108",
+                        stack: (new Error()).stack,
+                        position: position + 1,
+                        token: currentChar
+                    };
+                } else {
+                    text += currentChar;
+                }
+                position++;
+            }
+            return create('template-text', text);
+        };
+
         var next = function (prefix) {
+            var template = templates[templates.length - 1];
+            if (template && template.depth === 0 && path.charAt(position) !== '{') {
+                // template text; a '{' falls through to be lexed as an operator, starting an embedded expression
+                return nextTemplateToken(template);
+            }
             if (position >= length) return null;
             var currentChar = path.charAt(position);
             // skip whitespace
@@ -5987,6 +6673,14 @@ const parser = (() => {
             if (prefix !== true && currentChar === '/') {
                 position++;
                 return create('regex', scanRegex());
+            }
+            // test for the start of a template string: '«', or '<<' in prefix position
+            // (in infix position '<' is the less-than operator, so "a"<<<b>> is "a" < <<b>>)
+            var open = currentChar === '<' ? (prefix === true ? '' : path.substr(position, 2)) : currentChar;
+            if (Object.prototype.hasOwnProperty.call(TEMPLATE_DELIMITERS, open)) {
+                position += open.length;
+                templates.push({close: TEMPLATE_DELIMITERS[open], depth: 0});
+                return create('template', open);
             }
             // handle double-char operators
             if (currentChar === '.' && path.charAt(position + 1) === '.') {
@@ -6037,6 +6731,15 @@ const parser = (() => {
             // test for single char operators
             if (Object.prototype.hasOwnProperty.call(operators, currentChar)) {
                 position++;
+                if (template) {
+                    // track braces inside an embedded expression; the '}' that brings the depth
+                    // back to zero closes the expression and resumes the template text
+                    if (currentChar === '{') {
+                        template.depth++;
+                    } else if (currentChar === '}') {
+                        template.depth--;
+                    }
+                }
                 return create('operator', currentChar);
             }
             // test for string literals
@@ -6049,33 +6752,7 @@ const parser = (() => {
                     currentChar = path.charAt(position);
                     if (currentChar === '\\') { // escape sequence
                         position++;
-                        currentChar = path.charAt(position);
-                        if (Object.prototype.hasOwnProperty.call(escapes, currentChar)) {
-                            qstr += escapes[currentChar];
-                        } else if (currentChar === 'u') {
-                            // \u should be followed by 4 hex digits
-                            var octets = path.substr(position + 1, 4);
-                            if (/^[0-9a-fA-F]+$/.test(octets)) {
-                                var codepoint = parseInt(octets, 16);
-                                qstr += String.fromCharCode(codepoint);
-                                position += 4;
-                            } else {
-                                throw {
-                                    code: "S0104",
-                                    stack: (new Error()).stack,
-                                    position: position
-                                };
-                            }
-                        } else {
-                            // illegal escape sequence
-                            throw {
-                                code: "S0103",
-                                stack: (new Error()).stack,
-                                position: position,
-                                token: currentChar
-                            };
-
-                        }
+                        qstr += scanEscape();
                     } else if (currentChar === quoteType) {
                         position++;
                         return create('string', qstr);
@@ -6295,6 +6972,11 @@ const parser = (() => {
                     type = "regex";
                     symbol = symbol_table["(regex)"];
                     break;
+                case 'template':
+                case 'template-text':
+                case 'template-end':
+                    symbol = symbol_table["(" + type + ")"];
+                    break;
                 /* istanbul ignore next */
                 default:
                     return handleError({
@@ -6312,11 +6994,14 @@ const parser = (() => {
             return node;
         };
 
+        // prefix operators whose nud parses an operand, so the token after them is in prefix position
+        var startsOperand = {'-': true, '(': true, '[': true, '{': true, '|': true};
+
         // Pratt's algorithm
         var expression = function (rbp) {
             var left;
             var t = node;
-            advance(null, true);
+            advance(null, !(t.type === 'operator' && startsOperand[t.value]));
             left = t.nud();
             while (rbp < node.lbp) {
                 t = node;
@@ -6380,6 +7065,8 @@ const parser = (() => {
         symbol("]");
         symbol("}");
         symbol(".."); // range operator
+        symbol("(template-text)"); // only valid inside a template string
+        symbol("(template-end)"); //
         infix("."); // map operator
         infix("+"); // numeric addition
         infix("-"); // numeric subtraction
@@ -6414,6 +7101,43 @@ const parser = (() => {
             this.then = left;
             this.else = expression(0);
             return this;
+        });
+
+        // template string: «text {expr} text» or <<text {expr} text>>
+        // produces a 'template' node whose parts are, in order, literal text (plain strings) and
+        // embedded expressions ({expression, position}, where position is that of the opening '{')
+        prefix("(template)", function () {
+            var errorCount = errors.length;
+            this.type = 'template';
+            this.parts = [];
+            for (;;) {
+                if (node.id === '(template-text)') {
+                    this.parts.push(node.value);
+                    advance();
+                } else if (node.id === '{') {
+                    var position = node.position;
+                    advance();
+                    if (node.id !== '}') { // empty {} contributes nothing
+                        this.parts.push({expression: expression(0), position: position});
+                    }
+                    advance('}');
+                } else if (node.id === '(template-end)') {
+                    advance(null, true);
+                    return this;
+                } else if (node.id === '(end)' && errors.length === errorCount) {
+                    // the input ended inside the template text
+                    handleError({
+                        code: "S0107",
+                        position: node.position,
+                        value: TEMPLATE_DELIMITERS[this.value]
+                    });
+                    return this;
+                } else {
+                    // recover mode only: an error inside {} has already been recorded and the
+                    // remaining tokens consumed, so return what has been parsed so far
+                    return this;
+                }
+            }
         });
 
         infixr("(error)", 10, function (left) {
@@ -6823,6 +7547,15 @@ const parser = (() => {
             }
         };
 
+        // add a processed expression to a block (expressions in parentheses)
+        var blockExpression = function(block, part) {
+            pushAncestry(block, part);
+            if (part.consarray || (part.type === 'path' && part.steps[0].consarray)) {
+                block.consarray = true;
+            }
+            return part;
+        };
+
         var resolveAncestry = function(path) {
             var index = path.steps.length - 1;
             var laststep = path.steps[index];
@@ -6867,7 +7600,16 @@ const parser = (() => {
                         case '.':
                             var lstep = processAST(expr.lhs);
 
-                            if (lstep.type === 'path') {
+                            if (lstep.type === 'path' && typeof lstep.group !== 'undefined') {
+                                // a reduce terminates its path, so the steps that follow it start a new path, as if
+                                // the grouped path was in parentheses - i.e. a{k:v}.x is the same as (a{k:v}).x
+                                var block = {type: 'block', position: expr.lhs.position};
+                                block.expressions = [blockExpression(block, lstep)];
+                                result = {type: 'path', steps: [block]};
+                                // but unlike in parentheses, the parent references that the grouped path can't
+                                // resolve itself are passed on to be resolved by the enclosing expression
+                                pushAncestry(result, block);
+                            } else if (lstep.type === 'path') {
                                 result = lstep;
                             } else {
                                 result = {type: 'path', steps: [lstep]};
@@ -7110,6 +7852,17 @@ const parser = (() => {
                     var body = processAST(expr.body);
                     result.body = tailCallOptimize(body);
                     break;
+                case 'template':
+                    result = {type: expr.type, value: expr.value, position: expr.position};
+                    result.parts = expr.parts.map(function (part) {
+                        if (typeof part === 'string') {
+                            return part; // literal text
+                        }
+                        var partAST = processAST(part.expression);
+                        pushAncestry(result, partAST);
+                        return {expression: partAST, position: part.position};
+                    });
+                    break;
                 case 'condition':
                     result = {type: expr.type, position: expr.position};
                     result.condition = processAST(expr.condition);
@@ -7133,12 +7886,7 @@ const parser = (() => {
                     result = {type: expr.type, position: expr.position};
                     // array of expressions - process each one
                     result.expressions = expr.expressions.map(function (item) {
-                        var part = processAST(item);
-                        pushAncestry(result, part);
-                        if (part.consarray || (part.type === 'path' && part.steps[0].consarray)) {
-                            result.consarray = true;
-                        }
-                        return part;
+                        return blockExpression(result, processAST(item));
                     });
                     // TODO scan the array of expressions to see if any of them assign variables
                     // if so, need to mark the block as one that needs to create a new frame
@@ -7764,6 +8512,82 @@ const utils = (() => {
         return typeof arg === 'object' && arg !== null ? Object.keys(arg) : [];
     }
 
+    /**
+     * Returns a string of zeros
+     * @param {number} count - the number of zeros
+     * @returns {string} - the zeros, or an empty string if count is not positive
+     */
+    function zeros(count) {
+        return count > 0 ? new Array(count + 1).join('0') : '';
+    }
+
+    /**
+     * Returns the decimal digits of a finite number.  As XPath F&O 3.1 section 4.7.5 requires, these are the digits
+     * of the shortest decimal that converts back to the same number (which Number.prototype.toString produces),
+     * rather than the digits of its exact binary value (which toFixed uses)
+     * @param {number} value - the number; its sign is ignored
+     * @returns {{digits: string, exponent: number}} - the digits without leading zeros, and the power of ten of the last one
+     */
+    function decimalDigits(value) {
+        var parts = Math.abs(value).toString().split('e');
+        var mantissa = parts[0].split('.');
+        var fraction = mantissa[1] || '';
+        var digits = (mantissa[0] + fraction).replace(/^0+/, '');
+        if (digits === '') {
+            return {digits: '0', exponent: 0};
+        }
+        return {digits: digits, exponent: (parts[1] ? Number(parts[1]) : 0) - fraction.length};
+    }
+
+    /**
+     * Rounds decimal digits half-to-even to the given number of decimal places
+     * @param {{digits: string, exponent: number}} number - the digits, and the power of ten of the last one
+     * @param {number} dp - the number of decimal places
+     * @returns {{digits: string, exponent: number}} - the rounded digits
+     */
+    function roundDecimalDigits(number, dp) {
+        var dropCount = -number.exponent - dp;
+        if (dropCount <= 0) {
+            return number;
+        }
+        var digits = zeros(dropCount - number.digits.length) + number.digits;
+        var kept = digits.substring(0, digits.length - dropCount);
+        var dropped = digits.substring(digits.length - dropCount);
+        var lastKept = kept.length > 0 ? Number(kept.charAt(kept.length - 1)) : 0;
+        if (dropped.charAt(0) > '5' || (dropped.charAt(0) === '5' && (/[1-9]/.test(dropped.substring(1)) || lastKept % 2 === 1))) {
+            // add one to the kept digits
+            var ii = kept.length - 1;
+            while (ii >= 0 && kept.charAt(ii) === '9') {
+                ii--;
+            }
+            kept = (ii < 0 ? '1' : kept.substring(0, ii) + (Number(kept.charAt(ii)) + 1)) + zeros(kept.length - ii - 1);
+        }
+        return {digits: kept.replace(/^0+/, '') || '0', exponent: -dp};
+    }
+
+    /**
+     * Writes decimal digits out in full (never exponent notation), with exactly the given number of decimal places.
+     * The digits must already be rounded to that number of decimal places
+     * @param {{digits: string, exponent: number}} number - the digits, and the power of ten of the last one
+     * @param {number} dp - the number of decimal places
+     * @returns {string} - the decimal string
+     */
+    function decimalDigitsToString(number, dp) {
+        var digits = number.digits;
+        var integerPart, fractionalPart;
+        if (number.exponent >= 0) {
+            integerPart = digits + zeros(number.exponent);
+            fractionalPart = '';
+        } else {
+            digits = zeros(-number.exponent - digits.length) + digits;
+            integerPart = digits.substring(0, digits.length + number.exponent);
+            fractionalPart = digits.substring(digits.length + number.exponent);
+        }
+        integerPart = integerPart.replace(/^0+/, '') || '0';
+        fractionalPart = fractionalPart + zeros(dp - fractionalPart.length);
+        return dp > 0 ? integerPart + '.' + fractionalPart : integerPart;
+    }
+
     return {
         isNumeric,
         isArrayOfStrings,
@@ -7776,7 +8600,10 @@ const utils = (() => {
         isDeepEqual,
         stringToArray,
         isPromise,
-        keys
+        keys,
+        decimalDigits,
+        roundDecimalDigits,
+        decimalDigitsToString
     };
 })();
 

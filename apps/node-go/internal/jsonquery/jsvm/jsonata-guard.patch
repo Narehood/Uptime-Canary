@@ -1,6 +1,6 @@
---- jsonata-2.2.2.js
+--- jsonata-2.3.0.js
 +++ jsonata-source.js
-@@ -1614,6 +1614,19 @@
+@@ -2067,6 +2067,19 @@
              return undefined;
          }
  
@@ -20,10 +20,10 @@
          return stringToArray(str).length;
      }
  
-@@ -1662,7 +1675,11 @@
-         width = Math.trunc(width);
-         var padLength = Math.abs(width) - length(str);
-         if (padLength > 0) {
+@@ -2125,7 +2138,11 @@
+                     value: padLength
+                 };
+             }
 -            var padding = (new Array(padLength + 1)).join(char);
 +            // Equivalent only for primitive string separators and valid Array lengths.
 +            // Keep the original coercion/error path for all other partial-native inputs.
@@ -33,7 +33,7 @@
              if (char.length > 1) {
                  padding = substring(padding, 0, padLength);
              }
-@@ -2568,6 +2585,22 @@
+@@ -3027,6 +3044,22 @@
       */
      function number(arg) {
          var result;
@@ -56,7 +56,7 @@
  
          // undefined inputs always return undefined
          if (typeof arg === 'undefined') {
-@@ -2577,10 +2610,12 @@
+@@ -3036,10 +3069,12 @@
          if (typeof arg === 'number') {
              // already a number
              result = arg;
@@ -73,7 +73,7 @@
          } else if (arg === true) {
              // boolean true casts to 1
              result = 1;
-@@ -3496,7 +3531,59 @@
+@@ -3979,7 +4014,59 @@
  
      // Start of Evaluator code
  
@@ -133,7 +133,7 @@
  
      /**
       * Evaluate expression against input data
-@@ -3574,6 +3661,8 @@
+@@ -4060,6 +4147,8 @@
                  break;
          }
  
@@ -141,8 +141,8 @@
 +
          if (Object.prototype.hasOwnProperty.call(expr, 'predicate')) {
              for(var ii = 0; ii < expr.predicate.length; ii++) {
-                 result = await evaluateFilter(expr.predicate[ii].expr, result, environment);
-@@ -4518,7 +4607,7 @@
+                 result = await evaluateFilter(expr.predicate[ii].expr, result, environment, ii < expr.predicate.length - 1);
+@@ -5052,7 +5141,7 @@
          // this is an implementation defined limit to protect against
          // memory and performance issues.  This value may increase in the future.
          var size = rhs - lhs + 1;
@@ -151,7 +151,7 @@
              throw {
                  code: "D2014",
                  stack: (new Error()).stack,
-@@ -5043,7 +5132,7 @@
+@@ -5631,7 +5720,7 @@
              }
              throw err;
          }
@@ -160,7 +160,7 @@
      }
  
      /**
-@@ -5069,6 +5158,7 @@
+@@ -5657,6 +5746,7 @@
          procedure.apply = async function(self, args) {
              return await apply(procedure, args, input, !!self ? self.environment : environment);
          };
@@ -168,7 +168,7 @@
          return procedure;
      }
  
-@@ -5182,6 +5272,7 @@
+@@ -5770,6 +5860,7 @@
              arguments: unboundArgs,
              body: proc.body
          };
@@ -176,7 +176,7 @@
          return procedure;
      }
  
-@@ -5229,7 +5320,7 @@
+@@ -5818,7 +5909,7 @@
          if (isPromise(result)) {
              result = await result;
          }
@@ -185,7 +185,7 @@
      }
  
      /**
-@@ -5258,6 +5349,7 @@
+@@ -5847,6 +5938,7 @@
          if(typeof signature !== 'undefined') {
              definition.signature = parseSignature(signature);
          }

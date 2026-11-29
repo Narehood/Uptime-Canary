@@ -1,0 +1,90 @@
+name: Dependency refresh preparation
+
+on:
+  push:
+    branches: [chore/dependency-refresh-2026-11-29]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
+      - name: Install locked dependencies on the disposable runner
+        run: |
+          mkdir -p .canary/tools
+          ln -s "$(go env GOROOT)" .canary/tools/go
+          echo "GOCACHE=$GITHUB_WORKSPACE/.canary/cache/go-build" >> "$GITHUB_ENV"
+          echo 'GOTOOLCHAIN=local' >> "$GITHUB_ENV"
+          go mod download
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install optional-service dependencies
+        run: python3 scripts/bounded_validation.py --timeout 180 -- python3 -B scripts/game-query-dependencies.py
+      - name: Regenerate module metadata and attribution under the storage guard
+        run: |
+          set +e
+          python3 scripts/bounded_validation.py --timeout 240 -- python3 -B -c 'import subprocess; subprocess.run(["go", "mod", "tidy"], check=True); subprocess.run(["python3", "scripts/third-party-notices.py"], check=True)'
+          status=$?
+          cat .canary/work/current/latest.log
+          # This preparation intentionally writes the declared metadata files.
+          # Source-change exit 2 is expected; storage/command failures are not.
+          python3 -c 'import json; r=json.load(open(".canary/work/current/latest.json")); assert r.get("exitCode")==0 and not any(r.get(k) for k in ("error","stopped","cleanupError","pauseRequired")), r'
+          test "$status" -eq 0 -o "$status" -eq 2
+      - name: Retain regenerated metadata
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-metadata
+          path: |
+            go.mod
+            go.sum
+            THIRD_PARTY_NOTICES.txt
+            third-party-manifest.json
+            services/game-query/THIRD_PARTY_NOTICES.txt
+            services/game-query/third-party-manifest.json
+          retention-days: 1
+      - name: Types, build, runtime provenance and attribution
+        run: |
+          python3 scripts/bounded_validation.py --timeout 240 -- npm run typecheck
+          python3 scripts/bounded_validation.py --timeout 240 -- npm run build --workspace @uptime-canary/web
+          python3 scripts/bounded_validation.py --timeout 60 -- python3 -B scripts/verify-jsonquery-runtime.py
+          python3 scripts/bounded_validation.py --timeout 180 -- python3 -B scripts/third-party-notices.py --check
+          python3 scripts/bounded_validation.py --timeout 60 -- python3 -B scripts/game-query-notices.py --check
+      - name: Linux Go tests and vet
+        run: |
+          python3 scripts/bounded_validation.py --timeout 900 -- go test -count=1 -timeout=10m ./apps/node-go/...
+          python3 scripts/bounded_validation.py --timeout 300 -- go vet ./apps/node-go/...
+      - name: Query-service and compiler-API compatibility
+        run: |
+          python3 scripts/bounded_validation.py --timeout 180 -- node --test --test-concurrency=1 services/game-query/server.test.mjs
+          python3 scripts/bounded_validation.py --timeout 180 -- node scripts/additional-operations-proof.mjs
+      - name: Dependency advisories
+        run: |
+          export GOBIN="$GITHUB_WORKSPACE/.canary/tools/security"
+          python3 scripts/bounded_validation.py --timeout 240 -- go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          python3 scripts/bounded_validation.py --timeout 600 -- python3 -B scripts/security-check.py
+      - name: Retain bounded diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-validation
+          path: |
+            .canary/work/current/latest.log
+            .canary/work/current/latest.json
+            .canary/bounded-checks.json
+            .canary/security-current.json
+          include-hidden-files: true
+          retention-days: 3

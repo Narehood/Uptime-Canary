@@ -21,7 +21,7 @@
     "canary": "node scripts/go.mjs cli"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "@typescript/typescript6": "^6.0.2"

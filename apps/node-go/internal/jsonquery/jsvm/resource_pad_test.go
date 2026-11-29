@@ -7,7 +7,9 @@ import (
 	"testing"
 )
 
-// Unmodified official 2.2.2, retained only as a private test oracle.
+// Unmodified official 2.3.0, retained only as a private test oracle.
+// The dependency upgrade adopts upstream D2016 for excessive padding (PR #832).
+// All original parity inputs, including the excessive-width case, are retained.
 //
 //go:embed resource-official-jsonata.js
 var resourceOfficialJSONata string
