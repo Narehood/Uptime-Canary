@@ -37,7 +37,7 @@ jobs:
       - name: Regenerate module metadata and attribution under the storage guard
         run: |
           set +e
-          python3 scripts/bounded_validation.py --timeout 240 -- python3 -B -c 'import subprocess; subprocess.run(["go", "mod", "tidy"], check=True); subprocess.run(["python3", "scripts/third-party-notices.py"], check=True)'
+          python3 scripts/bounded_validation.py --timeout 240 -- python3 -B -c 'import subprocess; subprocess.run(["go", "mod", "tidy"], check=True); subprocess.run(["python3", "scripts/third-party-notices.py"], check=True); subprocess.run(["python3", "scripts/game-query-notices.py"], check=True)'
           status=$?
           cat .canary/work/current/latest.log
           # This preparation intentionally writes the declared metadata files.
